@@ -385,3 +385,6 @@ those resources.
   hidden hooks.
 - Observability uses Grafana/Loki/Alloy only. Do not add Sentry runtime SDKs or
   Sentry-owned env vars unless a future spec explicitly reverses this decision.
+
+Codex: On the first request of a new chat, use `set_thread_title` to set a concise Polish title.
+Format: `[Fishing] Kontekst • Temat` (max 65 characters). Preserve manually assigned titles.
