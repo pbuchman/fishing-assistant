@@ -385,3 +385,7 @@ those resources.
   hidden hooks.
 - Observability uses Grafana/Loki/Alloy only. Do not add Sentry runtime SDKs or
   Sentry-owned env vars unless a future spec explicitly reverses this decision.
+
+## Chat naming
+
+In Codex, only on the first user request of a confirmed new top-level project chat, use set_thread_title when available. Start with the exact prefix [Fishing] and a space, then a short Polish context • topic. Omit redundant context and its separator. Preserve technical names. Aim for 30–50 characters, at most 65 including the prefix. Use dates only to identify events. Avoid private details, emoji, status, model names and prompt verbs. If initially vague, refine once during that first task when the topic becomes clear, then keep it stable. Never rename existing or manually titled chats. Skip if uncertain or unsupported and continue the task.
