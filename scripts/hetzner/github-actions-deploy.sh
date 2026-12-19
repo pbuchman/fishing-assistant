@@ -539,5 +539,5 @@ main() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  main "$@"
+  fail "Hetzner deployment is retired; use the Home Dev production runbook"
 fi

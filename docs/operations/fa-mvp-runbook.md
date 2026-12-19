@@ -7,13 +7,10 @@ alert-router operations.
 
 ## Environments
 
-- DEV: `home-dev` (Tailscale), PM2, Caddy host `dev.fishing-assistant.online`, deploy
-  clone `$HOME/deploy/fishing-assistant`.
-- PROD: Hetzner `cx33` in `nbg1`, static primary IPv4, host nginx, one Docker
-  container named `fa-services`.
-- GCP: retained data plane only, project from `FA_GCP_PROJECT_ID`,
-  Firestore, Secret Manager, Terraform state, Firestore backup bucket, public
-  share artifact bucket, and service accounts/IAM.
+- PROD: `home-dev` (Tailscale), PM2, Caddy and the Home Dev tunnel, domain
+  `https://fishing-assistant.online`, checkout `$HOME/deploy/fishing-assistant`.
+  The former hosted DEV name can serve as an alias for this same instance.
+- GCP: retained data plane. Keep the existing project, database and access.
 
 ## Secrets
 
@@ -56,13 +53,17 @@ certbot credentials file.
 
 ## Public Homepage
 
-DEV and PROD homepage entry routes `/` and `/index.html` are public and must
+Production homepage entry routes `/` and `/index.html` are public and must
 return `200` without an extra edge password. `/app` remains protected by Auth0
 inside the product UI, and `/api/*/internal/*` remains blocked at the edge.
 
 ## Production Credential Matrix
 
-This runbook is the operator-facing checklist for production key installation,
+The credential matrix below records legacy GCP IAM contracts preserved by static
+checks. It is not a recommendation to provision or copy a Hetzner key to Home
+Dev. Use the existing protected Home Dev configuration.
+
+This section retains the operator-facing checklist for production key installation (historical),
 read-only runtime mounting, rotation, and old-key revocation.
 
 | Identity                 | Purpose                                                                                            | Key location                                                                                         | Permissions and ownership                                                | Allowed roles                                                                                                                                | Forbidden roles and uses                                                                                                                                        | Rotation                                                                                                               |
@@ -97,178 +98,18 @@ scripts/bootstrap/bootstrap-gcp-data-plane.sh --migrate
 The script pins the dedicated service account and project before running
 `gcloud`, Terraform, or migrations.
 
-## Bootstrap Hetzner PROD
+## Production Deploy and Edge
 
-```bash
-cd terraform/hetzner-prod
-cp terraform.tfvars.example terraform.tfvars
-terraform init
-terraform plan
-terraform apply
-```
+Use the [Home Dev runbook](home-dev-prod-cutover.md) for cutover and the
+[deploy skill](../../.codex/skills/deploy/SKILL.md) for normal activation. No
+Hetzner or nginx deployment is active. The GitHub push webhook accepts only
+validated main pushes. The public verification workflow is read-only and
+checks the direct apex against its exact merged SHA and successful push CI.
 
-After apply, copy or generate these keys out-of-band:
-
-```text
-/etc/fa/keys/provisioner-sa-key.json
-/etc/fa/keys/runtime-sa-key.json
-```
-
-Then provision the host:
-
-```bash
-ssh root@<hetzner-ip>
-cd /opt/fishing-assistant/current
-FA_ENVIRONMENT=prod bash scripts/hetzner/provision.sh
-sudo -n /usr/local/sbin/fa-deploy-nginx /opt/fishing-assistant/current --origin-http-only
-```
-
-Use `--origin-http-only` only before Cloudflare DNS and a real Let's Encrypt
-certificate are ready. After the real provisioning-only
-`FA_CLOUDFLARE_DNS_API_TOKEN` Secret Manager value and DNS record exist,
-replace the origin-only config with the HTTPS config:
-
-```bash
-sudo FA_ENVIRONMENT=prod bash scripts/hetzner/install-nginx-and-cert.sh --email ops@example.com
-sudo -n /usr/local/sbin/fa-deploy-nginx /opt/fishing-assistant/current
-```
-
-## DEV Deploy
-
-Automatic DEV deploys are handled by the durable webhook on `home-dev` after
-pushes to public `pbuchman/fishing-assistant` main. Connect through Tailscale
-`home-dev` when outside the host network. See the [cutover and systemd procedure](dev-public-repository-cutover.md) for installation, acceptance, and rollback.
-
-Manual DEV deploy from an FA worktree:
-
-```bash
-branch="$(git branch --show-current)"
-sha="$(git rev-parse HEAD)"
-scripts/deploy/deploy-dev.sh --branch "$branch" --sha "$sha"
-```
-
-DEV edge routing uses a host-level FA Caddy site that lives outside this
-product repository. Copy or merge
-`scripts/dev-host/caddy/fishing-assistant.Caddyfile` into that
-host-level FA Caddy site. Copy or merge
-`scripts/dev-host/caddy/fishing-assistant-observability.Caddyfile`
-before the frontend fallback so `/healthz` returns `ok` at the edge and
-`/alerts/grafana` proxies to the local alert-router on `127.0.0.1:9002`.
-
-## PROD Deploy
-
-Preferred path:
-
-```bash
-gh workflow run deploy.yml -f environment=prod -f ref=main -f deploy_nginx=false
-```
-
-The production services image build prunes unused Docker containers, unused
-Docker images, and builder cache before `docker build` while the current
-`fa-services` container is still running. Docker preserves the running image,
-so the deploy path frees failed-build and older release debris without removing
-the active rollback image.
-
-Normal production deploys require unauthenticated HTTP `200` from HTTPS
-static-IP `/`, `/index.html`, `/healthz`, `/app`, and public `/api/*/health`.
-`deploy_nginx=false`. The `deploy_nginx` input only publishes and reloads nginx
-config.
-
-Use the bootstrap escape hatch only for first-origin HTTP bootstrap before
-Cloudflare DNS/TLS and the production certificate are ready:
-
-```bash
-gh workflow run deploy.yml -f environment=prod -f ref=main -f deploy_nginx=true -f bootstrap_origin_http_only=true
-```
-
-Fallback path from a GitHub Actions runner or equivalent shell:
-
-```bash
-DEPLOY_SHA="$(git rev-parse HEAD)"
-pnpm run ci:prod
-FA_HETZNER_PROD_HOST=<ip> \
-FA_HETZNER_DEPLOY_SSH_PRIVATE_KEY="$(cat ~/.ssh/fa_hetzner_deploy)" \
-scripts/hetzner/github-actions-deploy.sh --sha "$DEPLOY_SHA"
-```
-
-Fallback bootstrap mode uses:
-
-```bash
-scripts/hetzner/github-actions-deploy.sh --sha "$DEPLOY_SHA" --deploy-nginx --bootstrap-origin-http-only
-```
-
-Bootstrap mode skips only public HTTPS edge checks. It still requires HTTP
-`200` from loopback service health and local nginx/origin `/healthz`, `/app`,
-`/`, `/index.html`, and `/api/*/health`.
-
-## Cloudflare
-
-Initial DNS records:
-
-```text
-A fishing-assistant.online <hetzner-primary-ip>
-CNAME dev.fishing-assistant.online <existing-dev-host-tunnel-hostname>
-```
-
-Before Cloudflare DNS/TLS is ready, use `bootstrap_origin_http_only=true` for
-deploys and verify the HTTP origin directly:
-
-```bash
-curl --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/healthz
-curl --fail --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/
-curl --fail --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/index.html
-curl -o /dev/null -w '%{http_code}' --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/api/chat/health
-```
-
-Keep the production A record DNS-only until direct-origin HTTPS checks pass:
-
-```bash
-curl --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/healthz
-curl --fail --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/
-curl --fail --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/index.html
-curl -o /dev/null -w '%{http_code}' --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/api/chat/health
-```
-
-Enable Cloudflare proxy only after direct-origin HTTPS checks and API health
-checks pass.
-
-## Smoke
-
-DEV:
-
-```bash
-curl --fail https://dev.fishing-assistant.online/healthz
-curl --fail https://dev.fishing-assistant.online/
-curl --fail https://dev.fishing-assistant.online/index.html
-curl --fail https://dev.fishing-assistant.online/app
-curl --fail https://dev.fishing-assistant.online/api/chat/health
-FA_DEV_ORIGIN=https://dev.fishing-assistant.online node scripts/smoke/e2e-dev.mjs
-```
-
-PROD direct origin:
-
-```bash
-curl --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/healthz
-curl --fail --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/
-curl --fail --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/index.html
-curl --fail --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/app
-curl -o /dev/null -w '%{http_code}' --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/api/chat/health
-curl -o /dev/null -w '%{http_code}' --resolve fishing-assistant.online:80:<hetzner-primary-ip> http://fishing-assistant.online/api/chat/internal/not-public
-```
-
-PROD direct origin after Cloudflare DNS/TLS:
-
-```bash
-curl --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/healthz
-curl --fail --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/
-curl --fail --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/index.html
-curl --fail --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/app
-curl -o /dev/null -w '%{http_code}' --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/api/chat/health
-curl -o /dev/null -w '%{http_code}' --resolve fishing-assistant.online:443:<hetzner-primary-ip> https://fishing-assistant.online/api/chat/internal/not-public
-```
-
-Homepage routes `/` and `/index.html` must return `200` without extra headers.
-The public internal route must return `403` or `404`.
+For the host-level FA Caddy site, render the full checked-in production fragment
+instead of splicing snippets. The old
+`scripts/dev-host/caddy/fishing-assistant-observability.Caddyfile` is superseded
+by the unified route wiring; the same direct webhook route is preserved.
 
 ## Chat Provider Rollout Checks
 
@@ -333,20 +174,8 @@ exact restore command used.
 
 ## Rollback
 
-Rollback requires the previous release SHA. On the Hetzner host:
-
-```bash
-previous_sha=<previous-sha>
-sudo ln -sfn "/opt/fishing-assistant/releases/${previous_sha}" /opt/fishing-assistant/current
-sudo ln -sfn "/var/www/fa/releases/${previous_sha}" /var/www/fa/current
-cd /opt/fishing-assistant/current
-FA_ENVIRONMENT=prod bash scripts/hetzner/reload-services-container.sh --sha "${previous_sha}"
-sudo -n /usr/local/sbin/fa-deploy-nginx /opt/fishing-assistant/current
-curl --fail http://127.0.0.1/healthz
-curl --fail http://127.0.0.1:3201/health
-curl --fail http://127.0.0.1:3202/health
-curl --fail http://127.0.0.1:3203/health
-```
-
-Keep at least the current and previous release directories and Docker images
-until the replacement has been smoke-tested.
+Keep the last verified Home Dev SHA. Pause the FA deploy webhook, verify the
+candidate is on main, and prepare and activate it using the Home Dev driver.
+Repeat version, four API health checks and the protected API and webhook
+checks. If the apex is already published, retain the Home Dev DNS and tunnel
+path; never point the site back to the retired origin.

@@ -1575,7 +1575,7 @@ const requiredDeploymentArtifacts = [
   'terraform/hetzner-prod/hetzner.tf',
   'terraform/hetzner-prod/versions.tf',
   'terraform/hetzner-prod/cloud-init.yaml.tftpl',
-  '.github/workflows/deploy.yml',
+  'docs/operations/retired/hetzner-deploy.workflow.yml',
   'docs/operations/fa-mvp-runbook.md',
   'docs/operations/fa-observability-runbook.md',
 ];
@@ -2716,10 +2716,13 @@ function validateProdSshHostTrust(root) {
     }
   }
 
-  const deployWorkflow = readOptionalFile(root, '.github/workflows/deploy.yml');
+  const deployWorkflow = readOptionalFile(
+    root,
+    'docs/operations/retired/hetzner-deploy.workflow.yml'
+  );
   if (deployWorkflow !== undefined && !hasProdHostKeyFingerprintWorkflowEnv(deployWorkflow)) {
     errors.push(
-      '.github/workflows/deploy.yml must pass FA_HETZNER_PROD_HOST_KEY_SHA256 from GitHub secrets to the PROD deploy step'
+      'docs/operations/retired/hetzner-deploy.workflow.yml must pass FA_HETZNER_PROD_HOST_KEY_SHA256 from GitHub secrets to the PROD deploy step'
     );
   }
 
@@ -2895,7 +2898,7 @@ function hasDefaultHttpsEdgeHealthWithBootstrapEscape(source) {
 function validateProdEdgeHealthChecks(root) {
   const errors = [];
   const deployScriptPath = 'scripts/hetzner/github-actions-deploy.sh';
-  const deployWorkflowPath = '.github/workflows/deploy.yml';
+  const deployWorkflowPath = 'docs/operations/retired/hetzner-deploy.workflow.yml';
   const deployScript = readOptionalFile(root, deployScriptPath);
   const deployWorkflow = readOptionalFile(root, deployWorkflowPath);
 
@@ -3325,6 +3328,7 @@ function validateCredentialBlastRadius(root) {
 
   const adminCredentialFiles = new Set([
     ...adminCredentialForbiddenFiles,
+    'docs/operations/retired/hetzner-deploy.workflow.yml',
     ...listFiles(root, (path) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)),
     ...listFiles(root, (path) => /^scripts\/hetzner\/[^/]+\.sh$/.test(path)),
   ]);
@@ -3495,7 +3499,7 @@ function validateBrowserSafeAuth0SecretScope(root) {
   const cloudInitPath = 'terraform/hetzner-prod/cloud-init.yaml.tftpl';
   const terraformGcpPath = 'terraform/gcp-data-plane/main.tf';
   const deployScriptPath = 'scripts/hetzner/github-actions-deploy.sh';
-  const deployWorkflowPath = '.github/workflows/deploy.yml';
+  const deployWorkflowPath = 'docs/operations/retired/hetzner-deploy.workflow.yml';
   const loadSecrets = readOptionalFile(root, loadSecretsPath);
   const provisionScript = readOptionalFile(root, provisionPath);
   const cloudInit = readOptionalFile(root, cloudInitPath);
@@ -3772,17 +3776,20 @@ function validateDeploymentArtifacts(root) {
     );
   }
 
-  const deployWorkflow = readOptionalFile(root, '.github/workflows/deploy.yml');
+  const deployWorkflow = readOptionalFile(
+    root,
+    'docs/operations/retired/hetzner-deploy.workflow.yml'
+  );
   if (deployWorkflow !== undefined) {
     if (!hasUnmergedProdRefWorkflowInput(deployWorkflow)) {
       errors.push(
-        '.github/workflows/deploy.yml must define allow_unmerged_prod_ref workflow_dispatch input with default false'
+        'docs/operations/retired/hetzner-deploy.workflow.yml must define allow_unmerged_prod_ref workflow_dispatch input with default false'
       );
     }
 
     if (!hasProdMainAncestryCheck(deployWorkflow)) {
       errors.push(
-        '.github/workflows/deploy.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
+        'docs/operations/retired/hetzner-deploy.workflow.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
       );
     }
   }
