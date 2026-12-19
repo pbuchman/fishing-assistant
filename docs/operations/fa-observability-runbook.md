@@ -416,3 +416,40 @@ Rotate GitHub token:
 3. Update PROD Secret Manager.
 4. Restart `fa-alert-router`.
 5. Send the sample payload and verify issue creation.
+
+## Alert incident identity on Home Dev
+
+Real Grafana events carry a fingerprint and `startsAt`. The router treats that
+pair as one incident even if Grafana repeats the firing after the historical
+15-minute window. A later incident with the same labels and a later
+`startsAt` gets its own issue. A resolved receipt updates the matching issue
+once. Test or legacy payloads without a valid start use the bounded legacy
+fingerprint window.
+
+Use the reviewed Home Dev systemd unit with its owner-only incident state.
+The router records an intent before writing to GitHub and commits the receipt
+afterward. The file and the destination directory are synchronized before a
+GitHub write. No credentials or webhook bodies are stored. GitHub writes
+have a 10-second deadline through response-body read. If the result is
+uncertain (including timeout), the pending incident returns HTTP 503 even
+after restart and the router does not repeat the write. Other incidents in
+the batch still run.
+
+A privileged operator can reconcile a pending record. Stop the router before
+editing state and preserve an owner-only backup. For `pending: "create"`, verify
+the exact `<!-- fa-alert-create:<marker> -->` in the matching repository issue,
+then add its positive `issueNumber` to the record. For `pending: "resolve"`,
+verify the exact `<!-- fa-alert-resolve:<marker> -->` in a comment on the recorded
+issue, then set `resolved: true`. Only after verification remove the record's
+`pending` and `marker` fields, keep the same key and `lastActiveAt`, and restart
+with the state owner and mode 0600 preserved.
+
+An exact marker match in the router journal event `fa_alert_intent_not_durable`
+instead certifies the directory sync failed after the rename and the router
+did not call GitHub for that intent. After fixing the storage problem, the
+operator may remove only that pending create record or, for a pending resolve,
+remove only its `pending` and `marker` fields without setting `resolved`.
+The generic `fa_alert_delivery_failed` event or an absent marker in GitHub is
+not proof that no write occurred. Without positive evidence, leave the state
+pending and investigate. Keep this journal during rollback and do not run a
+router that ignores pending records while they remain unresolved.
