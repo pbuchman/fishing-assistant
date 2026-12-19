@@ -5,6 +5,7 @@ import { verifyHomeProdPublic } from './verify-home-prod-public.mjs';
 const sha = 'a'.repeat(40);
 const origin = 'https://fishing-assistant.online';
 
+/** @param {string} path */
 function responseFor(path) {
   if (path === '/version.json') {
     return Response.json({ repository: 'pbuchman/fishing-assistant', sha });
@@ -17,6 +18,7 @@ function responseFor(path) {
 }
 
 test('direct production edge, application checks, deployed SHA and anonymous denials pass', async () => {
+  /** @type {Array<[string, string]>} */
   const calls = [];
   await verifyHomeProdPublic(sha, async (url, init) => {
     const path = new URL(url).pathname;
@@ -30,7 +32,8 @@ test('direct production edge, application checks, deployed SHA and anonymous den
 });
 
 test('rejects redirects, stale version, unhealthy responses and open alert delivery paths', async () => {
-  for (const [failurePath, response] of [
+  /** @type {Array<[string, Response]>} */
+  const failures = [
     ['/', new Response(null, { status: 302 })],
     [
       '/version.json',
@@ -38,7 +41,8 @@ test('rejects redirects, stale version, unhealthy responses and open alert deliv
     ],
     ['/api/users/health', Response.json({ data: { status: 'degraded' } })],
     ['/alerts/grafana', new Response(null, { status: 202 })],
-  ]) {
+  ];
+  for (const [failurePath, response] of failures) {
     await assert.rejects(
       verifyHomeProdPublic(sha, async (url) => {
         const path = new URL(url).pathname;

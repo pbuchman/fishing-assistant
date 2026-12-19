@@ -9,7 +9,7 @@ const apiServices = ['chat', 'knowledge', 'llm-usage', 'users'];
 
 /**
  * @param {string} sha
- * @param {typeof fetch} [fetchImpl]
+ * @param {(url: string, init: RequestInit) => Promise<Response>} [fetchImpl]
  */
 export async function verifyHomeProdPublic(sha, fetchImpl = fetch) {
   if (!/^[0-9a-f]{40}$/u.test(sha)) throw new Error('Expected a 40-character commit SHA');
