@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const modulePath = fileURLToPath(import.meta.url);
+const homeProdOrigin = 'https://fishing-assistant.online';
 const repoRoot = resolve(new URL('..', import.meta.url).pathname);
 const forbiddenEmulatorVars = [
   'FIRESTORE_EMULATOR_HOST',
@@ -107,9 +108,10 @@ function configuredProviderKeyEnvNames(envFile) {
 /**
  * @param {string} root
  * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [liveEnv]
+ * @param {'local'|'home-dev'} [mode]
  * @returns {string[]}
  */
-function validateLocalSetup(root = repoRoot, liveEnv = process.env) {
+function validateLocalSetup(root = repoRoot, liveEnv = process.env, mode = 'local') {
   const errors = [];
   const envFilePath = resolve(root, '.env.dev.local');
   const envrcPath = resolve(root, '.envrc');
@@ -133,8 +135,19 @@ function validateLocalSetup(root = repoRoot, liveEnv = process.env) {
 
   const envFile = parseEnvFile(readFileSync(envFilePath, 'utf8'));
 
-  if (envFile.get('FA_ENVIRONMENT') !== 'dev') {
+  const production = mode === 'home-dev' && envFile.get('FA_ENVIRONMENT') === 'prod';
+  if (!production && envFile.get('FA_ENVIRONMENT') !== 'dev') {
     errors.push('.env.dev.local must set FA_ENVIRONMENT=dev');
+  }
+  if (mode === 'home-dev' && liveEnv['FA_ENVIRONMENT'] !== envFile.get('FA_ENVIRONMENT')) {
+    errors.push('Effective Home Dev environment does not match the protected deployment file');
+  }
+  if (production) {
+    for (const key of ['FA_PUBLIC_ORIGIN', 'FA_WEB_APP_URL']) {
+      if (envFile.get(key) !== homeProdOrigin || liveEnv[key] !== homeProdOrigin) {
+        errors.push(`Home Dev PROD requires effective ${key}=${homeProdOrigin}`);
+      }
+    }
   }
   if (envFile.get('FA_DATA_PLANE') !== 'gcp') {
     errors.push('.env.dev.local must set FA_DATA_PLANE=gcp');
@@ -166,7 +179,13 @@ function validateLocalSetup(root = repoRoot, liveEnv = process.env) {
 }
 
 function main() {
-  const errors = validateLocalSetup();
+  const homeDev = process.argv[2] === '--home-dev-origin';
+  if (process.argv.length > (homeDev ? 3 : 2)) {
+    process.stderr.write('Unknown Fishing Assistant setup option.\n');
+    process.exitCode = 1;
+    return;
+  }
+  const errors = validateLocalSetup(repoRoot, process.env, homeDev ? 'home-dev' : 'local');
   if (errors.length > 0) {
     process.stderr.write('Local FA runtime setup is incomplete:\n');
     for (const error of errors) {
@@ -180,6 +199,11 @@ function main() {
     return;
   }
 
+  if (homeDev) {
+    const target = process.env['FA_ENVIRONMENT'] === 'prod' ? homeProdOrigin : 'legacy';
+    process.stdout.write(`${target}\n`);
+    return;
+  }
   process.stdout.write('Local FA runtime setup verified.\n');
 }
 

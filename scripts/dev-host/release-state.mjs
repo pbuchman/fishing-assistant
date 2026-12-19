@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 
-const [mode, sha, directory] = process.argv.slice(2);
+const [mode, sha, directory, environment = 'dev'] = process.argv.slice(2);
+if (environment !== 'dev' && environment !== 'prod') throw new Error('Unsupported release profile');
 if (!directory || !sha || !/^[a-f0-9]{40}$/.test(sha))
   throw new Error('Release SHA and state directory required');
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -30,7 +31,7 @@ if (mode === 'prepare') {
   writeFileSync(join(dist, 'version.json'), `${JSON.stringify(version)}\n`);
   writeFileSync(
     `${stateFile}.tmp`,
-    JSON.stringify({ sha, checkout: process.cwd(), distHash: fingerprint(dist) }),
+    JSON.stringify({ sha, checkout: process.cwd(), environment, distHash: fingerprint(dist) }),
     { mode: 0o600 }
   );
   renameSync(`${stateFile}.tmp`, stateFile);
@@ -39,6 +40,7 @@ if (mode === 'prepare') {
   if (
     saved.sha !== sha ||
     saved.checkout !== process.cwd() ||
+    (saved.environment ?? 'dev') !== environment ||
     saved.distHash !== fingerprint(dist)
   ) {
     throw new Error('Prepared release changed; prepare again before activation');
