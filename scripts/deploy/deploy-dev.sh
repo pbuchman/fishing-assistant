@@ -256,8 +256,8 @@ activate_commit() {
   printf '%s\n' "${deploy_sha}" > "${FA_DEV_STATE_DIR}/active-sha.tmp"
   mv "${FA_DEV_STATE_DIR}/active-sha.tmp" "${FA_DEV_STATE_DIR}/active-sha"
   stage completed
-  printf '{"status":"deployed","environment":"dev","branch":"%s","sha":"%s","previousSha":"%s"}\n' \
-    "${branch}" \
+  printf '{"status":"deployed","environment":"%s","branch":"%s","sha":"%s","previousSha":"%s"}\n' \
+    "${active_environment}" "${branch}" \
     "${deploy_sha}" \
     "${previous_sha:-}"
 }
