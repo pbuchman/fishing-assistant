@@ -11,6 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { dirname } from 'node:path';
 
 /**
  * @typedef {{ issueNumber: number; issueUrl?: string; lastActiveAt: number; resolved?: boolean }} ConfirmedRecord
@@ -24,6 +25,16 @@ export class AlertIncidentReconciliationRequired extends Error {
     super('alert delivery requires reconciliation');
   }
 }
+
+export class AlertIncidentIntentNotDurable extends AlertIncidentReconciliationRequired {
+  /** @param {string} marker */
+  constructor(marker) {
+    super();
+    this.marker = marker;
+  }
+}
+
+class DirectorySyncAfterRenameError extends Error {}
 
 const markerFormat = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 
@@ -101,11 +112,12 @@ function readRecords(path) {
 }
 
 /**
- * @param {{ dedupeWindowMs?: number; stateFile?: string }} [options]
+ * @param {{ dedupeWindowMs?: number; stateFile?: string; syncDirectory?: typeof fsyncSync }} [options]
  */
 export function createDedupeStore(options = {}) {
   const dedupeWindowMs = options.dedupeWindowMs ?? 15 * 60 * 1000;
   const records = readRecords(options.stateFile);
+  const syncDirectory = options.syncDirectory ?? fsyncSync;
   let dirty = false;
 
   function flush() {
@@ -114,6 +126,7 @@ export function createDedupeStore(options = {}) {
     let tempDirectory;
     let tempFile;
     let ownsTempFile = false;
+    let renamed = false;
     try {
       // The rename is atomic within this filesystem. Never reuse a previous
       // invocation's name or unlink anything outside our own private directory.
@@ -127,14 +140,24 @@ export function createDedupeStore(options = {}) {
       } finally {
         closeSync(handle);
       }
-      renameSync(tempFile, path);
+      const directory = openSync(dirname(path), 'r');
+      try {
+        renameSync(tempFile, path);
+        renamed = true;
+        // Sync the directory entry too, so systemd restart and host reboot
+        // both retain an intent before any external operation is attempted.
+        syncDirectory(directory);
+      } finally {
+        closeSync(directory);
+      }
       dirty = false;
     } catch {
+      if (renamed) throw new DirectorySyncAfterRenameError();
       throw new Error('Alert incident state cannot be saved safely');
     } finally {
       if (tempDirectory !== undefined) {
         try {
-          if (dirty && ownsTempFile && tempFile !== undefined) unlinkSync(tempFile);
+          if (!renamed && ownsTempFile && tempFile !== undefined) unlinkSync(tempFile);
         } catch {
           // A failed cleanup cannot prevent a later write with a fresh name.
         }
@@ -173,6 +196,11 @@ export function createDedupeStore(options = {}) {
     try {
       save();
     } catch (error) {
+      if (error instanceof DirectorySyncAfterRenameError) {
+        // Rename already changed observable state. Keep the pending record
+        // dirty for re-sync; neither this nor a replay may call GitHub.
+        throw new AlertIncidentIntentNotDurable(intent.marker);
+      }
       // The write failed before the atomic rename; no external request began.
       if (previous === undefined) records.delete(fingerprint);
       else records.set(fingerprint, previous);

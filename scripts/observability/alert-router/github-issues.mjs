@@ -1,4 +1,5 @@
 const githubApiBaseUrl = 'https://api.github.com';
+const githubRequestDeadlineMs = 10_000;
 
 /**
  * @param {Response} response
@@ -24,7 +25,7 @@ function asRecord(value) {
 }
 
 /**
- * @param {{ repository: string; token: string; fetchImpl?: typeof fetch }} input
+ * @param {{ repository: string; token: string; fetchImpl?: typeof fetch; timeoutMs?: number }} input
  * @returns {{ createIssue(input: { title: string; body: string; labels?: string[] }): Promise<{ number: number; html_url?: string }>; commentOnIssue(input: { issueNumber: number; body: string }): Promise<{ html_url?: string }> }}
  */
 export function createGitHubIssuesClient(input) {
@@ -36,8 +37,11 @@ export function createGitHubIssuesClient(input) {
    * @returns {Promise<Record<string, unknown>>}
    */
   async function request(path, body) {
+    // Keep the signal active through the whole response body, not just headers.
+    const signal = AbortSignal.timeout(input.timeoutMs ?? githubRequestDeadlineMs);
     const response = await fetchImpl(`${githubApiBaseUrl}/repos/${input.repository}${path}`, {
       method: 'POST',
+      signal,
       headers: {
         accept: 'application/vnd.github+json',
         authorization: `Bearer ${input.token}`,

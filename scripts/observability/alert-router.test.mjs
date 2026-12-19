@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   chmodSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,11 +14,13 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { createDedupeStore } from './alert-router/dedupe-store.mjs';
+import { createGitHubIssuesClient } from './alert-router/github-issues.mjs';
 import { redactPayload } from './alert-router/redaction.mjs';
 import { createAlertRouterServer } from './alert-router/server.mjs';
 
@@ -428,6 +431,108 @@ test('a failed atomic rename does not block retry or touch a foreign temporary f
     assert.deepEqual(readdirSync(temp).sort(), ['incidents.json', 'unrelated.tmp']);
   } finally {
     await router.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('a directory sync failure after rename retains the intent and starts no GitHub request', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'fa-alert-incidents-fsync-'));
+  const stateFile = join(temp, 'incidents.json');
+  const githubClient = createFakeGithubClient();
+  /** @type {string[]} */
+  const observedStates = [];
+  let router = await startRouter({
+    githubClient,
+    dedupeStore: createDedupeStore({
+      stateFile,
+      syncDirectory(fd) {
+        observedStates.push(readFileSync(stateFile, 'utf8'));
+        if (observedStates.length === 1) throw new Error('test: disk sync failed after rename');
+        fsyncSync(fd);
+      },
+    }),
+  });
+  try {
+    const delivery = createGrafanaPayload();
+    const failed = await postGrafana(router.url, delivery);
+    assert.equal(failed.status, 503);
+    assert.deepEqual(await failed.json(), { error: 'alert delivery requires reconciliation' });
+    const onDisk = readFileSync(stateFile, 'utf8');
+    assert.equal(observedStates[0], onDisk);
+    assert.equal(JSON.parse(onDisk)[0][1].pending, 'create');
+    assert.equal(githubClient.requests.length, 0);
+
+    assert.equal((await postGrafana(router.url, delivery)).status, 503);
+    assert.deepEqual(observedStates, [onDisk, onDisk]);
+    assert.equal(githubClient.requests.length, 0);
+    await router.close();
+    router = await startRouter({ githubClient, dedupeStore: createDedupeStore({ stateFile }) });
+    assert.equal((await postGrafana(router.url, delivery)).status, 503);
+    assert.equal(githubClient.requests.length, 0);
+    assert.deepEqual(readdirSync(temp), ['incidents.json']);
+  } finally {
+    await router.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('GitHub deadline includes the response body and releases the next queued incident', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'fa-alert-incidents-deadline-'));
+  let requests = 0;
+  const github = createServer((request, response) => {
+    request.resume();
+    requests += 1;
+    response.writeHead(201, { 'content-type': 'application/json' });
+    if (requests === 1) {
+      // The client has received headers and part of the JSON, but the body
+      // does not complete within the test deadline.
+      response.write('{"number":');
+      setTimeout(() => response.end('101}'), 1500).unref();
+      github.emit('body-started');
+      return;
+    }
+    response.end('{"number":102}');
+  });
+  github.listen(0, '127.0.0.1');
+  await once(github, 'listening');
+  const { port } = /** @type {import('node:net').AddressInfo} */ (github.address());
+  const githubApi = createGitHubIssuesClient({
+    repository: 'test/test',
+    token: 'fixture-only',
+    timeoutMs: 250,
+    fetchImpl: (_url, init) => fetch(`http://127.0.0.1:${port}/issues`, init),
+  });
+  const githubClient = createFakeGithubClient();
+  githubClient.createIssue = async (input) => {
+    const result = await githubApi.createIssue(input);
+    return { number: result.number, html_url: result.html_url ?? '' };
+  };
+  const stateFile = join(temp, 'incidents.json');
+  const router = await startRouter({ githubClient, dedupeStore: createDedupeStore({ stateFile }) });
+  try {
+    const observed = once(github, 'body-started');
+    const stuck = createGrafanaPayload({ fingerprint: 'github-deadline' });
+    const first = postGrafana(router.url, stuck);
+    await observed;
+    const next = postGrafana(router.url, createGrafanaPayload({ fingerprint: 'still-delivered' }));
+    const timedOut = await first;
+    assert.equal(timedOut.status, 503);
+    assert.deepEqual(await timedOut.json(), { error: 'alert delivery requires reconciliation' });
+    const delivered = await next;
+    assert.equal(delivered.status, 202);
+    assert.equal((await delivered.json()).created, 1);
+    assert.equal((await postGrafana(router.url, stuck)).status, 503);
+    assert.equal(requests, 2);
+    const state = new Map(JSON.parse(readFileSync(stateFile, 'utf8')));
+    assert.deepEqual(
+      [state.get('github-deadline').pending, state.get('still-delivered').issueNumber],
+      ['create', 102]
+    );
+  } finally {
+    await router.close();
+    github.close();
+    github.closeAllConnections();
+    await once(github, 'close');
     rmSync(temp, { recursive: true, force: true });
   }
 });

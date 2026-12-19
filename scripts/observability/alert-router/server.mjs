@@ -1,7 +1,11 @@
 import { createServer } from 'node:http';
 
 import { isValidAlertSecret } from './auth.mjs';
-import { AlertIncidentReconciliationRequired, createDedupeStore } from './dedupe-store.mjs';
+import {
+  AlertIncidentIntentNotDurable,
+  AlertIncidentReconciliationRequired,
+  createDedupeStore,
+} from './dedupe-store.mjs';
 import { redactPayload } from './redaction.mjs';
 
 const maxBodyBytes = 1024 * 1024;
@@ -335,6 +339,12 @@ export function createAlertRouterServer(options) {
             // Keep processing unrelated members of the same Grafana batch.
             failed = true;
             reconciliationRequired ||= error instanceof AlertIncidentReconciliationRequired;
+            if (error instanceof AlertIncidentIntentNotDurable) {
+              // This exact marker certifies no GitHub request was attempted.
+              process.stderr.write(
+                `${JSON.stringify({ event: 'fa_alert_intent_not_durable', marker: error.marker })}\n`
+              );
+            }
           }
         }
 
