@@ -21,6 +21,16 @@ credentials, provider billing or credits, and initial cloud configuration.
 Operators are responsible for the rights to Knowledge Base material they add
 and for charges from their GCP and model-provider accounts.
 
+## Review without signing in
+
+- [Screenshots](#application-screenshots) show the chat and the Knowledge Base
+  admin interface with fictional data.
+- [Access filtering tests](apps/knowledge-service/src/domain/usecases/knowledgeUsecases.test.ts)
+  cover the exclusion of inaccessible and stale knowledge from retrieval.
+- [Retrieval bundle tests](apps/knowledge-service/src/domain/usecases/retrievalBundles.test.ts)
+  show how context expansion preserves the citation chunk and respects chunk
+  and character limits.
+
 ## Application screenshots
 
 These captures show the application interface with example data substituted in
@@ -41,14 +51,14 @@ An illustrative answer with a source label matching a page in the example knowle
 
 Category filtering, per-page access and publication status in the knowledge list.
 
-The [browser acceptance report](docs/operations/dev-streaming-acceptance-2026-09-15.md)
-records the observed streaming, history and usage checks for the tested DEV release.
+The [September 2026 browser acceptance report](docs/operations/dev-streaming-acceptance-2026-09-15.md)
+records streaming, history and usage checks for that DEV release.
 
 ## Guided demo
 
-This demo is a reproducible walkthrough using fictional data written for this
-repository. It describes expected behavior from the implementation; it is not
-a captured live run, and the model's exact wording can vary.
+This walkthrough uses fictional data and describes the expected behavior. To
+run it, you need a dedicated GCP project with Firestore, an Auth0 tenant, API
+keys for OpenRouter and MiniMax, and an approved administrator account.
 
 1. Complete the [full local setup](docs/getting-started.md#run-the-full-application)
    and sign in as an approved administrator. Switch the interface to English if
@@ -90,10 +100,10 @@ a captured live run, and the model's exact wording can vary.
 The first two answers should be grounded in the pasted values and may cite the
 source link. The page contains no temperature, so the last answer should state
 that the accessible Knowledge Base does not provide it instead of inventing a
-value. The model may phrase that response differently. Administrators can then
-review the **Answer gaps** queue, labelled **Knowledge gaps** in the current
-English UI, for the missing-information record and **Usage** for the related
-model and embedding activity.
+value. The model may phrase that response differently. If Chat offers to share
+the gap and the user shares it, an administrator can review it under
+**Knowledge gaps** in the English UI. **Usage** shows the related model and
+embedding activity.
 
 ## Architecture
 
