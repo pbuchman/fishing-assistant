@@ -2327,15 +2327,23 @@ function hasHardCodedObservabilitySecret(source) {
 
 /**
  * @param {string} source
+ * @param {boolean} [scoped]
  * @returns {boolean}
  */
-function hasAlloyInstallSteps(source) {
+function hasAlloyInstallSteps(source, scoped = false) {
+  const startsAlloy =
+    /systemctl\s+(?:enable\s+--now|enable\b[\s\S]*?(?:restart|start))\s+fa-alloy/.test(source);
+  const installsScopedReader =
+    scoped &&
+    source.includes('systemctl enable fa-alloy') &&
+    /install-dev-alloy-reader\.sh"\s+--install/.test(source) &&
+    /install-dev-journal-scope\.sh"\s+--install/.test(source);
   return (
     source.includes('/etc/fa/alloy') &&
     source.includes('render-alloy-config.mjs') &&
     source.includes('/etc/systemd/system/fa-alloy.service') &&
     source.includes('systemctl daemon-reload') &&
-    /systemctl\s+(?:enable\s+--now|enable\b[\s\S]*?(?:restart|start))\s+fa-alloy/.test(source)
+    (startsAlloy || installsScopedReader)
   );
 }
 
@@ -2511,15 +2519,18 @@ function validateObservabilityDeploymentArtifacts(root) {
 
   const sharedInstall = readOptionalFile(root, 'scripts/observability/install-alloy.sh');
   if (sharedInstall !== undefined) {
-    if (!hasAlloyInstallSteps(sharedInstall)) {
+    if (!hasAlloyInstallSteps(sharedInstall, true)) {
       errors.push(
         'scripts/observability/install-alloy.sh must create /etc/fa/alloy, render config, install the fa-alloy unit, reload systemd, and enable/restart fa-alloy'
       );
     }
 
-    if (!hasAlloyDockerGroupAccess(sharedInstall)) {
+    if (
+      /\busermod\s+-aG\b/.test(sharedInstall) ||
+      sharedInstall.includes('scripts/hetzner/fa-alert-router.service')
+    ) {
       errors.push(
-        'scripts/observability/install-alloy.sh must add the alloy user to the docker group before restarting fa-alloy'
+        'scripts/observability/install-alloy.sh must not grant broad group access or select the retired Hetzner unit'
       );
     }
 

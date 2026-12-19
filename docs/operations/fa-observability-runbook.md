@@ -1,5 +1,10 @@
 # FA Observability Runbook
 
+For the only production deployment, follow the
+[Home Dev PROD monitoring rollout](fa-home-prod-monitoring.md).
+The older DEV bootstrap and Hetzner sections below are historical recovery
+and configuration references, not deployment instructions for PROD.
+
 Fishing Assistant uses Grafana Cloud Loki for central logs, Grafana
 Alerting for alert rules, Grafana Alloy on hosts for collection, and
 `fa-alert-router` for safe alert automation.

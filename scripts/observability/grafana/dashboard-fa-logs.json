@@ -4,7 +4,7 @@
   "tags": ["fa", "logs", "observability"],
   "timezone": "browser",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-6h",
@@ -32,8 +32,8 @@
         "includeAll": true,
         "multi": true,
         "current": {
-          "text": "All",
-          "value": "$__all"
+          "text": ["prod"],
+          "value": ["prod"]
         }
       },
       {
@@ -156,7 +156,7 @@
     },
     {
       "id": 6,
-      "title": "FA Dev vs Prod Log Volume",
+      "title": "FA Home Dev PROD Alloy Heartbeats (last 15m)",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 26 },
       "datasource": { "type": "loki", "uid": "${datasource}" },
@@ -164,7 +164,7 @@
         {
           "refId": "A",
           "datasource": { "type": "loki", "uid": "${datasource}" },
-          "expr": "sum by (env) (rate({app=\"fishing-assistant\", env=~\"dev|prod\", host=~\"$host\", service=~\"$service\", source=~\"$source\"}[$__rate_interval]))"
+          "expr": "sum(count_over_time({app=\"fishing-assistant\", env=\"prod\", host=\"home-dev\", service=\"alloy-heartbeat\", source=\"journald\"} |= \"fa_alloy_heartbeat_v1\" [15m])) or vector(0)"
         }
       ]
     },
@@ -198,7 +198,7 @@
     },
     {
       "id": 9,
-      "title": "FA User Service Health 5xx",
+      "title": "FA Home Dev PROD API 5xx (last 5m)",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 42 },
       "datasource": { "type": "loki", "uid": "${datasource}" },
@@ -206,7 +206,7 @@
         {
           "refId": "A",
           "datasource": { "type": "loki", "uid": "${datasource}" },
-          "expr": "count_over_time({app=\"fishing-assistant\", env=~\"$env\", host=~\"$host\", source=\"nginx\"} |= \"/api/users/health\" |~ \"\\\\s5[0-9]{2}\\\\s\"[$__rate_interval])"
+          "expr": "sum(count_over_time({app=\"fishing-assistant\", env=\"prod\", host=\"home-dev\", source=\"pm2\", service=~\"chat-service|knowledge-service|llm-usage-service|user-service\"} |= \"request completed\" | json code=\"res.statusCode\" | code >= 500 and code < 600 | __error__=\"\" [5m])) or vector(0)"
         }
       ]
     },

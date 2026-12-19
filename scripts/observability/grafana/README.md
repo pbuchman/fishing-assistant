@@ -2,9 +2,15 @@
 
 These files are source templates for the Fishing Assistant Grafana alerting setup.
 
-Grafana Cloud does not consume file provisioning directly. Use these templates
-as the repo-owned source for the Grafana provisioning API, Terraform, or manual
-import/export workflows.
+Production Home Dev uses
+[the monitored rollout](../../../docs/operations/fa-home-prod-monitoring.md)
+and `home-prod-monitoring.json`. Render the manifest and scripted check before
+review and apply changes only to this FA folder and routing labels.
+
+The older alert-rule, contact and policy files are historical reference, not a
+production import. In particular do not replace the shared policy tree using
+`notification-policies.yml`. Grafana Cloud does not consume file provisioning
+directly.
 
 `dashboard-fa-logs.json` is the source dashboard definition for the
 `Fishing Assistant Logs` dashboard in the shared Grafana Cloud stack.

@@ -1,0 +1,15 @@
+[Unit]
+Description=Fishing Assistant Alloy heartbeat
+
+[Service]
+Type=oneshot
+User=fa-alloy
+LogNamespace=fa-dev
+ExecStart=/usr/bin/echo fa_alloy_heartbeat_v1
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true

@@ -11,7 +11,7 @@ with_alert_router=false
 
 usage() {
   cat <<'USAGE'
-Usage: sudo FA_ENVIRONMENT=prod scripts/hetzner/install-observability.sh [--sha <git-sha>] [--host hetzner-prod] [--with-alert-router]
+Historical only. Production now uses docs/operations/fa-home-prod-monitoring.md.
 USAGE
 }
 
@@ -59,7 +59,7 @@ parse_args() {
 }
 
 require_prod() {
-  [[ "${FA_ENVIRONMENT:-}" == "prod" ]] || fail "FA_ENVIRONMENT must be prod"
+  fail 'Hetzner observability installer retired; no deployment performed'
 }
 
 require_root() {

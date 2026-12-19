@@ -1,0 +1,131 @@
+{
+  "folder": "Fishing Assistant",
+  "group": "fa-home-prod",
+  "interval": "1m",
+  "labels": { "app": "fishing-assistant", "env": "prod", "host": "home-dev" },
+  "subscriptions": {
+    "router": {
+      "match": { "app": "fishing-assistant", "env": "prod", "fa_delivery": "router" },
+      "groupBy": ["alertname", "service", "env"],
+      "groupWait": "30s",
+      "groupInterval": "5m",
+      "repeatInterval": "12h"
+    },
+    "independent": {
+      "mode": "direct-contact",
+      "contact": "fa-prod-operator-email",
+      "groupBy": ["alertname"],
+      "groupWait": "30s",
+      "groupInterval": "5m",
+      "repeatInterval": "24h"
+    }
+  },
+  "checks": {
+    "app": {
+      "job": "fa-home-prod-app",
+      "instance": "${FA_PUBLIC_ORIGIN}",
+      "type": "scripted",
+      "frequencySeconds": 60,
+      "timeoutSeconds": 15,
+      "script": "fa-prod-app-probe.k6.js"
+    },
+    "webhook": {
+      "job": "fa-home-prod-alert-endpoint",
+      "instance": "${FA_PUBLIC_ORIGIN}/alerts/grafana",
+      "type": "http",
+      "frequencySeconds": 120,
+      "timeoutSeconds": 8,
+      "method": "POST",
+      "followRedirects": false,
+      "expectedStatus": 401,
+      "bodyMustMatch": "\"error\"\\s*:\\s*\"unauthorized\""
+    }
+  },
+  "rules": [
+    {
+      "uid": "fa-home-prod-unavailable",
+      "title": "FA Production Unavailable",
+      "severity": "critical",
+      "service": "public-app",
+      "delivery": "router",
+      "for": "5m",
+      "condition": "$A < 1",
+      "queries": [
+        {
+          "ref": "A",
+          "source": "mimir",
+          "expr": "max(probe_success{job=\"fa-home-prod-app\", instance=\"${FA_PUBLIC_ORIGIN}\"} and (time() - timestamp(probe_success{job=\"fa-home-prod-app\", instance=\"${FA_PUBLIC_ORIGIN}\"}) < 150))"
+        }
+      ]
+    },
+    {
+      "uid": "fa-home-prod-alloy-heartbeat-missing",
+      "title": "FA Alloy Heartbeat Missing",
+      "severity": "critical",
+      "service": "alloy-heartbeat",
+      "delivery": "router",
+      "for": "0m",
+      "condition": "$A > 0",
+      "queries": [
+        {
+          "ref": "A",
+          "source": "loki",
+          "expr": "sum(absent_over_time({app=\"fishing-assistant\", env=\"prod\", host=\"home-dev\", service=\"alloy-heartbeat\", source=\"journald\"} |= \"fa_alloy_heartbeat_v1\" [15m])) or vector(0)"
+        }
+      ]
+    },
+    {
+      "uid": "fa-home-prod-api-repeated-5xx",
+      "title": "FA API Repeated 5xx",
+      "severity": "warning",
+      "service": "api",
+      "delivery": "router",
+      "for": "0m",
+      "condition": "$A >= 3",
+      "queries": [
+        {
+          "ref": "A",
+          "source": "loki",
+          "expr": "sum(count_over_time({app=\"fishing-assistant\", env=\"prod\", host=\"home-dev\", source=\"pm2\", service=~\"chat-service|knowledge-service|llm-usage-service|user-service\"} |= \"request completed\" | json code=\"res.statusCode\" | code >= 500 and code < 600 | __error__=\"\" [5m])) or vector(0)"
+        }
+      ]
+    },
+    {
+      "uid": "fa-home-prod-deployment-failed",
+      "title": "FA Production Deployment Failed",
+      "severity": "critical",
+      "service": "webhook-handler",
+      "delivery": "router",
+      "for": "0m",
+      "condition": "$A > 0",
+      "queries": [
+        {
+          "ref": "A",
+          "source": "loki",
+          "expr": "sum(count_over_time({app=\"fishing-assistant\", env=\"prod\", host=\"home-dev\", service=\"webhook-handler\", source=\"journald\"} | json | status=\"failed\" | __error__=\"\" [5m])) or vector(0)"
+        }
+      ]
+    },
+    {
+      "uid": "fa-home-prod-alert-delivery-failed",
+      "title": "FA Alert Delivery Failed",
+      "severity": "critical",
+      "service": "alert-router",
+      "delivery": "independent",
+      "for": "2m",
+      "condition": "$A > 0 || $B > 0",
+      "queries": [
+        {
+          "ref": "A",
+          "source": "loki",
+          "expr": "sum(count_over_time({app=\"fishing-assistant\", env=\"prod\", host=\"home-dev\", service=\"alert-router\", source=\"journald\"} | json | event=\"fa_alert_delivery_failed\" | __error__=\"\" [5m])) or vector(0)"
+        },
+        {
+          "ref": "B",
+          "source": "mimir",
+          "expr": "(1 - max(probe_success{job=\"fa-home-prod-alert-endpoint\", instance=\"${FA_PUBLIC_ORIGIN}/alerts/grafana\"} and (time() - timestamp(probe_success{job=\"fa-home-prod-alert-endpoint\", instance=\"${FA_PUBLIC_ORIGIN}/alerts/grafana\"}) < 270))) or vector(0)"
+        }
+      ]
+    }
+  ]
+}

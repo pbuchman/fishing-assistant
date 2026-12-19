@@ -1,10 +1,10 @@
 loki.write "grafana_cloud" {
   endpoint {
-    url = env("FA_GRAFANA_LOKI_URL")
+    url = sys.env("FA_GRAFANA_LOKI_URL")
 
     basic_auth {
-      username = env("FA_GRAFANA_LOKI_USERNAME")
-      password = env("FA_GRAFANA_LOKI_TOKEN")
+      username = sys.env("FA_GRAFANA_LOKI_USERNAME")
+      password = sys.env("FA_GRAFANA_LOKI_TOKEN")
     }
   }
 }

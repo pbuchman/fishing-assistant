@@ -1162,7 +1162,6 @@ function withStaticFixture<T>(files: Record<string, string | null>, run: (root: 
         'install -d -o root -g root -m 755 /etc/fa/alloy',
         'node scripts/observability/render-alloy-config.mjs --environment "${ENVIRONMENT}" --host "${HOST}" --output /etc/fa/alloy/fa.alloy',
         'install -m 0644 scripts/observability/fa-alloy.service /etc/systemd/system/fa-alloy.service',
-        'usermod -aG docker alloy',
         'systemctl daemon-reload',
         'systemctl enable --now fa-alloy',
         'if [[ "${1:-}" == "--with-alert-router" ]]; then',
@@ -2280,7 +2279,7 @@ describe('static verifier', () => {
           '',
         ].join('\n'),
         'scripts/observability/install-alloy.sh':
-          '#!/usr/bin/env bash\nFA_GRAFANA_LOKI_TOKEN=hard-coded-token\nsystemctl restart fa-alloy\n',
+          '#!/usr/bin/env bash\nFA_GRAFANA_LOKI_TOKEN=hard-coded-token\nusermod -aG docker alloy\nsystemctl restart fa-alloy\n',
         'scripts/dev-host/caddy/fishing-assistant-observability.Caddyfile':
           'handle /alerts/grafana* {\n    reverse_proxy localhost:9002\n}\n',
         'scripts/dev-host/fa-alert-router.service':
@@ -2309,7 +2308,7 @@ describe('static verifier', () => {
             'scripts/observability/fa-alloy.service must run Alloy with --server.http.listen-addr=127.0.0.1:12346 so it does not conflict with the host alloy.service',
             'scripts/observability/fa-alloy.service must run as root for journal/docker access or use a dedicated alloy user',
             'scripts/observability/install-alloy.sh must create /etc/fa/alloy, render config, install the fa-alloy unit, reload systemd, and enable/restart fa-alloy',
-            'scripts/observability/install-alloy.sh must add the alloy user to the docker group before restarting fa-alloy',
+            'scripts/observability/install-alloy.sh must not grant broad group access or select the retired Hetzner unit',
             'scripts/observability/install-alloy.sh must not hard-code Grafana Loki tokens or alert-router secrets',
             'scripts/observability/install-alloy.sh must fail --with-alert-router when scripts/observability/alert-router.mjs is missing',
             'scripts/dev-host/caddy/fishing-assistant-observability.Caddyfile must respond ok on /healthz',

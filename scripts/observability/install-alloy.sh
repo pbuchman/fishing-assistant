@@ -13,8 +13,8 @@ pm2_log_dir=""
 
 usage() {
   cat <<'USAGE'
-DEV: follow "Install On DEV" in docs/operations/fa-observability-runbook.md.
-PROD: sudo scripts/observability/install-alloy.sh --environment prod --host hetzner-prod --sha <git-sha> [--with-alert-router]
+Legacy Home Dev recovery: follow "Install On DEV" in docs/operations/fa-observability-runbook.md.
+Production Home Dev: use the reviewed in-place procedure in docs/operations/fa-home-prod-monitoring.md.
 USAGE
 }
 
@@ -120,8 +120,9 @@ detect_host() {
 
 validate_inputs() {
   case "${environment}" in
-    dev|prod) ;;
-    *) fail "--environment must be dev or prod" ;;
+    dev) ;;
+    prod) fail 'Legacy PROD installer retired; use docs/operations/fa-home-prod-monitoring.md' ;;
+    *) fail "--environment must be dev (legacy Home Dev recovery only)" ;;
   esac
 
   [[ -n "${host_name}" ]] || fail "--host is required"
@@ -144,25 +145,6 @@ install_alloy_package() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y alloy
 }
 
-grant_alloy_log_access() {
-  if ! id -u alloy >/dev/null 2>&1; then
-    return
-  fi
-
-  local groups=()
-  local joined=""
-  for group in adm docker systemd-journal; do
-    if getent group "${group}" >/dev/null 2>&1; then
-      groups+=("${group}")
-    fi
-  done
-
-  if [[ "${#groups[@]}" -gt 0 ]]; then
-    joined="$(IFS=,; printf '%s' "${groups[*]}")"
-    usermod -aG "${joined}" alloy
-  fi
-}
-
 render_config() {
   local render_args=()
   local dev_home=""
@@ -173,21 +155,19 @@ render_config() {
     --sha "${deploy_sha}"
   )
 
-  if [[ "${environment}" == "dev" ]]; then
-    pm2_log_dir="${pm2_log_dir:-${FA_PM2_LOG_DIR:-}}"
-    if [[ -z "${pm2_log_dir}" && -n "${FA_PM2_HOME:-}" ]]; then
-      pm2_log_dir="${FA_PM2_HOME}/logs"
-    fi
-    if [[ -z "${pm2_log_dir}" && -n "${SUDO_USER:-}" ]] && getent passwd "${SUDO_USER}" >/dev/null 2>&1; then
-      dev_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
-      pm2_log_dir="${dev_home}/.pm2-fa/logs"
-    fi
-    if [[ -z "${pm2_log_dir}" ]]; then
-      pm2_log_dir="${HOME}/.pm2-fa/logs"
-    fi
-    bash "${script_dir}/install-dev-alloy-reader.sh" --render "${pm2_log_dir}" >/dev/null
-    render_args+=(--pm2-log-dir "${pm2_log_dir}")
+  pm2_log_dir="${pm2_log_dir:-${FA_PM2_LOG_DIR:-}}"
+  if [[ -z "${pm2_log_dir}" && -n "${FA_PM2_HOME:-}" ]]; then
+    pm2_log_dir="${FA_PM2_HOME}/logs"
   fi
+  if [[ -z "${pm2_log_dir}" && -n "${SUDO_USER:-}" ]] && getent passwd "${SUDO_USER}" >/dev/null 2>&1; then
+    dev_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
+    pm2_log_dir="${dev_home}/.pm2-fa/logs"
+  fi
+  if [[ -z "${pm2_log_dir}" ]]; then
+    pm2_log_dir="${HOME}/.pm2-fa/logs"
+  fi
+  bash "${script_dir}/install-dev-alloy-reader.sh" --render "${pm2_log_dir}" >/dev/null
+  render_args+=(--pm2-log-dir "${pm2_log_dir}")
 
   install -d -o root -g root -m 755 /etc/fa/alloy
   node "${repo_root}/scripts/observability/render-alloy-config.mjs" \
@@ -202,12 +182,8 @@ install_alloy_service() {
     /etc/systemd/system/fa-alloy.service
   systemctl daemon-reload
   systemctl enable fa-alloy
-  if [[ "${environment}" == "dev" ]]; then
-    bash "${repo_root}/scripts/observability/install-dev-alloy-reader.sh" --install "${pm2_log_dir}"
-    bash "${repo_root}/scripts/observability/install-dev-journal-scope.sh" --install
-  else
-    systemctl restart fa-alloy
-  fi
+  bash "${repo_root}/scripts/observability/install-dev-alloy-reader.sh" --install "${pm2_log_dir}"
+  bash "${repo_root}/scripts/observability/install-dev-journal-scope.sh" --install
 }
 
 ensure_alert_router_entrypoint() {
@@ -217,16 +193,9 @@ ensure_alert_router_entrypoint() {
 }
 
 install_alert_router_service() {
-  local source_unit=""
-
   ensure_alert_router_entrypoint
 
-  case "${environment}" in
-    dev) source_unit="${repo_root}/scripts/dev-host/fa-alert-router.service" ;;
-    prod) source_unit="${repo_root}/scripts/hetzner/fa-alert-router.service" ;;
-  esac
-
-  install -m 0644 "${source_unit}" /etc/systemd/system/fa-alert-router.service
+  install -m 0644 "${repo_root}/scripts/dev-host/fa-alert-router.service" /etc/systemd/system/fa-alert-router.service
   systemctl daemon-reload
   systemctl enable fa-alert-router
   systemctl restart fa-alert-router
@@ -240,26 +209,17 @@ print_verification_commands() {
   if [[ "${with_alert_router}" == "true" ]]; then
     printf 'Alert router installed. Verify with:\n'
     printf '  systemctl status fa-alert-router --no-pager\n'
-    if [[ "${environment}" == "dev" ]]; then
-      printf '  journalctl --namespace=fa-dev -u fa-alert-router -n 100 --no-pager\n'
-    else
-      printf '  journalctl -u fa-alert-router -n 100 --no-pager\n'
-    fi
+    printf '  journalctl --namespace=fa-dev -u fa-alert-router -n 100 --no-pager\n'
   fi
 }
 
 main() {
   parse_args "$@"
-  if [[ "${environment}" == "dev" ]]; then
-    require_dev_release
-  fi
-  require_root
   detect_host
   validate_inputs
+  require_dev_release
+  require_root
   install_alloy_package
-  if [[ "${environment}" == "prod" ]]; then
-    grant_alloy_log_access
-  fi
   render_config
   install_alloy_service
 

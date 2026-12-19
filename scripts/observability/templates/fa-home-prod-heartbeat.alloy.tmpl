@@ -1,0 +1,5 @@
+loki.source.journal "fa_heartbeat" {
+  matches = "_SYSTEMD_UNIT=fa-alloy-heartbeat.service"
+  labels = { app = "fishing-assistant", env = "{{ENVIRONMENT}}", host = "{{HOST}}", service = "alloy-heartbeat", source = "journald" }
+  forward_to = [loki.write.grafana_cloud.receiver]
+}

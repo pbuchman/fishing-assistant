@@ -3,7 +3,7 @@
 
 import { pathToFileURL } from 'node:url';
 
-const origin = 'https://fishing-assistant.online';
+export const homeProdOrigin = 'https://fishing-assistant.online';
 const repository = 'pbuchman/fishing-assistant';
 const apiServices = ['chat', 'knowledge', 'llm-usage', 'users'];
 
@@ -20,7 +20,7 @@ export async function verifyHomeProdPublic(sha, fetchImpl = fetch) {
    * @param {RequestInit} [init]
    */
   async function check(path, status, init) {
-    const response = await fetchImpl(origin + path, {
+    const response = await fetchImpl(homeProdOrigin + path, {
       ...init,
       redirect: 'manual',
       signal: AbortSignal.timeout(10000),
