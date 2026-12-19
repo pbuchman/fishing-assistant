@@ -90,6 +90,7 @@ test('production routing, signal windows and read-only synthetic gates stay sepa
     env: 'prod',
     fa_delivery: 'router',
   });
+  assert.equal(spec.subscriptions.router.contact, 'fka-alert-router');
   assert.equal(spec.subscriptions.independent.mode, 'direct-contact');
   assert.equal(spec.subscriptions.independent.contact, 'fa-prod-operator-email');
   assert.equal(spec.rules.length, 5);
@@ -116,9 +117,24 @@ test('production routing, signal windows and read-only synthetic gates stay sepa
   );
   assert.match(delivery.queries[0].expr, /event="fa_alert_delivery_failed"/);
   assert.match(delivery.queries[1].expr, /fa-home-prod-alert-endpoint/);
+  assert.equal(delivery.queries[2].source, 'grafana-notification-history');
+  assert.equal(delivery.condition, '$A > 0 || $B > 0 || $C > 0');
+  assert.match(delivery.queries[2].expr, /from="notify-history-events"/);
+  assert.match(delivery.queries[2].expr, /rules="ruleUIDs"/);
+  assert.match(
+    delivery.queries[2].expr,
+    /delivery_error!="" or contact!="fka-alert-router" or notifier!="webhook"/
+  );
+  for (const rule of spec.rules) {
+    const uid = String(rule.uid);
+    const suffix = uid.replace(/^fa-home-prod-/, '');
+    assert.equal(delivery.queries[2].expr.includes(suffix), rule.delivery !== 'independent');
+  }
   assert.equal(spec.checks.webhook.method, 'POST');
   assert.equal(spec.checks.webhook.expectedStatus, 401);
   assert.equal(spec.checks.webhook.followRedirects, false);
+  assert.equal(spec.checks.webhook.requireTls, true);
+  assert.equal(spec.checks.webhook.bodyRegexInvert, true);
   assert.equal(Object.hasOwn(spec.checks.webhook, 'headers'), false);
   assert.match('{"error":"unauthorized"}', new RegExp(spec.checks.webhook.bodyMustMatch));
   const executions =

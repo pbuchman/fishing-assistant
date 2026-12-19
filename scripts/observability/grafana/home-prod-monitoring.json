@@ -5,6 +5,7 @@
   "labels": { "app": "fishing-assistant", "env": "prod", "host": "home-dev" },
   "subscriptions": {
     "router": {
+      "contact": "fka-alert-router",
       "match": { "app": "fishing-assistant", "env": "prod", "fa_delivery": "router" },
       "groupBy": ["alertname", "service", "env"],
       "groupWait": "30s",
@@ -38,7 +39,9 @@
       "method": "POST",
       "followRedirects": false,
       "expectedStatus": 401,
-      "bodyMustMatch": "\"error\"\\s*:\\s*\"unauthorized\""
+      "requireTls": true,
+      "bodyMustMatch": "\"error\"\\s*:\\s*\"unauthorized\"",
+      "bodyRegexInvert": true
     }
   },
   "rules": [
@@ -113,7 +116,7 @@
       "service": "alert-router",
       "delivery": "independent",
       "for": "2m",
-      "condition": "$A > 0 || $B > 0",
+      "condition": "$A > 0 || $B > 0 || $C > 0",
       "queries": [
         {
           "ref": "A",
@@ -124,6 +127,11 @@
           "ref": "B",
           "source": "mimir",
           "expr": "(1 - max(probe_success{job=\"fa-home-prod-alert-endpoint\", instance=\"${FA_PUBLIC_ORIGIN}/alerts/grafana\"} and (time() - timestamp(probe_success{job=\"fa-home-prod-alert-endpoint\", instance=\"${FA_PUBLIC_ORIGIN}/alerts/grafana\"}) < 270))) or vector(0)"
+        },
+        {
+          "ref": "C",
+          "source": "grafana-notification-history",
+          "expr": "sum(count_over_time({from=\"notify-history-events\"} | json contact=\"receiver\", notifier=\"integration\", rules=\"ruleUIDs\", delivery_error=\"error\" | rules=~`.*\"fa-home-prod-(unavailable|alloy-heartbeat-missing|api-repeated-5xx|deployment-failed)\".*` | (delivery_error!=\"\" or contact!=\"fka-alert-router\" or notifier!=\"webhook\") | __error__=\"\" [5m])) or vector(0)"
         }
       ]
     }

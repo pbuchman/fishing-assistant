@@ -58,8 +58,12 @@ rename the namespace. Do not run either historical PROD installer.
    in a 31-day month. Do not activate if the workspace's free allowance is
    insufficient; no upgrades or new paid resources. The app probe checks the
    actual web shell, version and all four APIs without following redirects.
-   The alert-endpoint probe sends no credential and must see the router's
-   exact anonymous HTTP 401 body with no redirect. It cannot create an issue.
+   The alert-endpoint probe is an HTTP check: POST, no credential, Require
+   SSL, valid status 401, Follow redirects off and a body regex with
+   **Invert match** enabled so a non-matching body fails. It cannot create
+   an issue. The current stack shows the Synthetic Monitoring setup
+   screen; do not make a check until the no-paid onboarding and these
+   options have been confirmed in the live form.
 
 3. Observe real `probe_success` from both check job/instance pairs in Mimir
    before adding alerts. Prove the Loki numeric expressions in Explore,
@@ -85,11 +89,22 @@ State** on execution errors; diagnose a data source failure separately.
 - The single `FA Alert Delivery Failed` rule uses the distinct direct
   `fa-prod-operator-email` contact with the verified owner. Never route this
   rule to the router. It covers the safe authenticated-handler 503 marker
-  (including failed GitHub deliveries) and external loss of the router's
-  direct anonymous response. The anonymous probe does not prove that the
-  authenticated Grafana contact or GitHub token works; the separate real
-  delivery and recovery tests do. No email delivery is assumed before its
-  first verified receipt.
+  (including failed GitHub deliveries), external loss of the router's direct
+  anonymous response, and the managed Grafana **sender** delivery history.
+  For query C choose the existing alert-state-history Loki data source,
+  not the application log data source. Its `notify-history-events` stream
+  reports the receiver, integration and error independently of the router.
+  Match the exact four normal PROD rule UIDs (any within a notification),
+  excluding the independent email rule. A sender error such as a contact
+  401/403 or upstream 404, or a delivery to an unexpected contact or
+  integration, is actionable even when no router 503 was possible.
+  Confirm the rule evaluator can query this data source. A paused or muted
+  rule, unmatched route or receiver that produces no delivery attempt has
+  no sender event. This query also cannot distinguish a false success from
+  an incorrect URL under the same contact name. Zero is not evidence that
+  those paths are configured.
+  Verify route preview and a real authenticated firing/recovery receipt.
+  No email delivery is assumed before its first verified receipt.
 - Leave generic 1-error/quiet/nginx rules out of active paging. Keep usage,
   auth and knowledge diagnostics in Loki and the existing dashboard; keep
   the confirmed deploy-failure signal from the actual deployment queue.
@@ -101,8 +116,9 @@ firing/repeat/resolved test on the final router route must yield one issue and
 one resolved comment; close only the synthetic issue. Separately test the
 independent email using a controlled signal, not a Cloudflare, Grafana or
 GitHub production outage. Use an isolated probe failure, isolated absent
-heartbeat, and isolated 0/1/3 5xx fixtures; do not turn off production to create
-them. Keep the old exact-silence active until replacements work, then disable
+heartbeat, isolated sender-error and wrong-contact fixtures, and isolated
+0/1/3 5xx fixtures; do not turn off production to create them. Keep the
+old exact-silence active until replacements work, then disable
 the obsolete rule so no firing source remains before removing the silence.
 Observe at least 30 minutes from the last material change/removal. Record
 Grafana delivery receipts plus Cloudflare counts, not simply silence.
