@@ -11,7 +11,7 @@ const defaultRunbookUrl =
 const sensitiveInlinePattern = /(?:token|secret|authorization|api[_-]?key|password)=([^&\s"`]+)/gi;
 
 /**
- * @typedef {{ status?: string; fingerprint?: string; labels?: Record<string, unknown>; annotations?: Record<string, unknown>; generatorURL?: string }} GrafanaAlert
+ * @typedef {{ status?: string; fingerprint?: string; startsAt?: string; labels?: Record<string, unknown>; annotations?: Record<string, unknown>; generatorURL?: string }} GrafanaAlert
  */
 
 /**
@@ -243,6 +243,9 @@ export function createAlertRouterServer(options) {
     context.releaseSha = options.releaseSha;
   }
 
+  // One router process owns the incident state. Serialize accepted deliveries
+  // so concurrent retries cannot both create or resolve the same issue.
+  let deliveryTail = Promise.resolve();
   return createServer(async (request, response) => {
     try {
       if (request.method === 'GET' && request.url === '/health') {
@@ -264,42 +267,60 @@ export function createAlertRouterServer(options) {
       const payload = JSON.parse(rawBody);
       const alerts = alertsFromPayload(payload);
 
-      let created = 0;
-      let deduped = 0;
-      let commented = 0;
+      const delivery = deliveryTail.then(async () => {
+        let created = 0;
+        let deduped = 0;
+        let commented = 0;
 
-      for (const [index, alert] of alerts.entries()) {
-        const fingerprint = alertFingerprint(alert, index);
-        if (alert.status === 'resolved') {
-          const existing = dedupeStore.get(fingerprint);
-          if (existing !== undefined) {
-            await options.githubClient.commentOnIssue({
-              issueNumber: existing.issueNumber,
-              body: resolvedCommentBody(alert, context),
-            });
-            commented += 1;
-          } else {
-            deduped += 1;
+        for (const [index, alert] of alerts.entries()) {
+          const startsAt = typeof alert.startsAt === 'string' ? Date.parse(alert.startsAt) : NaN;
+          const stable = Number.isFinite(startsAt) && startsAt > 0;
+          const fingerprint = alertFingerprint(alert, index);
+          const incident = stable ? JSON.stringify([fingerprint, startsAt]) : fingerprint;
+          if (alert.status === 'resolved') {
+            const existing = dedupeStore.get(incident);
+            if (existing !== undefined && !existing.resolved) {
+              await options.githubClient.commentOnIssue({
+                issueNumber: existing.issueNumber,
+                body: resolvedCommentBody(alert, context),
+              });
+              dedupeStore.rememberResolved(incident);
+              commented += 1;
+            } else {
+              deduped += 1;
+            }
+            continue;
           }
-          continue;
+
+          if (!dedupeStore.shouldCreateActive(incident, Date.now(), stable)) {
+            if (!stable) dedupeStore.rememberDuplicate(incident);
+            deduped += 1;
+            continue;
+          }
+
+          const issue = await options.githubClient.createIssue({
+            title: issueTitle(alert),
+            body: issueBody(alert, payload, context),
+            labels: ['observability', 'investigation', 'grafana-alert'],
+          });
+          dedupeStore.rememberActive(incident, issue);
+          created += 1;
         }
 
-        if (!dedupeStore.shouldCreateActive(fingerprint)) {
-          dedupeStore.rememberDuplicate(fingerprint);
-          deduped += 1;
-          continue;
-        }
-
-        const issue = await options.githubClient.createIssue({
-          title: issueTitle(alert),
-          body: issueBody(alert, payload, context),
-          labels: ['observability', 'investigation', 'grafana-alert'],
-        });
-        dedupeStore.rememberActive(fingerprint, issue);
-        created += 1;
+        return { ok: true, created, deduped, commented };
+      });
+      deliveryTail = delivery.then(
+        () => undefined,
+        () => undefined
+      );
+      try {
+        sendJson(response, 202, await delivery);
+      } catch {
+        // Safe operational marker for an independent delivery alert: never
+        // emit webhook bodies, GitHub responses, credentials or state paths.
+        process.stderr.write('{"event":"fa_alert_delivery_failed"}\n');
+        sendJson(response, 503, { error: 'alert delivery temporarily unavailable' });
       }
-
-      sendJson(response, 202, { ok: true, created, deduped, commented });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       sendJson(response, message === 'request body too large' ? 413 : 400, { error: message });

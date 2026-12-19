@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { createDedupeStore } from './alert-router/dedupe-store.mjs';
 import { redactPayload } from './alert-router/redaction.mjs';
 import { createAlertRouterServer } from './alert-router/server.mjs';
 
 /**
- * @typedef {{ status?: string; fingerprint?: string; labels?: Record<string, unknown>; annotations?: Record<string, unknown> }} GrafanaPayloadOverrides
- * @typedef {{ receiver: string; status: string; alerts: Array<{ status: string; fingerprint: string; labels: Record<string, unknown>; annotations: Record<string, unknown>; generatorURL: string }>; extra?: string }} GrafanaPayload
+ * @typedef {{ status?: string; fingerprint?: string; startsAt?: string; labels?: Record<string, unknown>; annotations?: Record<string, unknown> }} GrafanaPayloadOverrides
+ * @typedef {{ receiver: string; status: string; alerts: Array<{ status: string; fingerprint: string; startsAt?: string; labels: Record<string, unknown>; annotations: Record<string, unknown>; generatorURL: string }>; extra?: string }} GrafanaPayload
  * @typedef {{ type: 'issue' | 'comment'; input: Record<string, unknown> }} FakeGithubRequest
  * @typedef {{ requests: FakeGithubRequest[]; createIssue(input: { title: string; body: string; labels?: string[] }): Promise<{ number: number; html_url: string }>; commentOnIssue(input: { issueNumber: number; body: string }): Promise<{ html_url: string }> }} FakeGithubClient
  * @typedef {{ githubClient?: FakeGithubClient; dedupeStore?: ReturnType<typeof createDedupeStore> }} StartRouterOptions
@@ -28,6 +32,7 @@ function createGrafanaPayload(overrides = {}) {
       {
         status,
         fingerprint: overrides.fingerprint ?? 'alert-fingerprint-1',
+        ...(overrides.startsAt === undefined ? {} : { startsAt: overrides.startsAt }),
         labels: {
           alertname: 'FA Backend Error Logs',
           service: 'chat-service',
@@ -275,6 +280,113 @@ test('resolved alerts comment on an existing issue instead of creating a new one
     );
   } finally {
     await router.close();
+  }
+});
+
+test('confirmed Grafana incident remains deduped across a long retry and restart, resolving the matching issue once', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'fa-alert-incidents-'));
+  const githubClient = createFakeGithubClient();
+  const stateFile = join(temp, 'incidents.json');
+  const first = { startsAt: '2026-12-19T13:00:00Z' };
+  const equivalent = { startsAt: '2026-12-19T14:00:00+01:00' };
+  const second = { startsAt: '2026-12-19T18:00:00Z' };
+  let router = await startRouter({
+    githubClient,
+    dedupeStore: createDedupeStore({ stateFile, dedupeWindowMs: 1 }),
+  });
+  try {
+    assert.equal((await postGrafana(router.url, createGrafanaPayload(first))).status, 202);
+    await delay(15);
+    assert.equal(
+      (await (await postGrafana(router.url, createGrafanaPayload(equivalent))).json()).deduped,
+      1
+    );
+    await router.close();
+    router = await startRouter({
+      githubClient,
+      dedupeStore: createDedupeStore({ stateFile, dedupeWindowMs: 1 }),
+    });
+    assert.equal(
+      (await (await postGrafana(router.url, createGrafanaPayload(first))).json()).deduped,
+      1
+    );
+    assert.equal(
+      (await (await postGrafana(router.url, createGrafanaPayload(second))).json()).created,
+      1
+    );
+    const resolved = createGrafanaPayload({ ...equivalent, status: 'resolved' });
+    assert.equal((await (await postGrafana(router.url, resolved)).json()).commented, 1);
+    assert.equal((await (await postGrafana(router.url, resolved)).json()).commented, 0);
+    assert.deepEqual(
+      githubClient.requests.map(({ type }) => type),
+      ['issue', 'issue', 'comment']
+    );
+    assert.equal(requestAt(githubClient.requests, 2).input['issueNumber'], 101);
+    assert.equal(statSync(stateFile).mode & 0o777, 0o600);
+  } finally {
+    await router.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('overlapping receipts for one Grafana incident create one issue', async () => {
+  const githubClient = createFakeGithubClient();
+  const create = githubClient.createIssue;
+  githubClient.createIssue = async (input) => {
+    await delay(25);
+    return create(input);
+  };
+  const router = await startRouter({ githubClient });
+  try {
+    const payload = createGrafanaPayload({ startsAt: '2026-12-19T13:00:00Z' });
+    const results = await Promise.all([
+      postGrafana(router.url, payload),
+      postGrafana(router.url, payload),
+    ]);
+    assert.deepEqual(
+      results.map((r) => r.status),
+      [202, 202]
+    );
+    assert.equal(githubClient.requests.filter((r) => r.type === 'issue').length, 1);
+  } finally {
+    await router.close();
+  }
+});
+
+test('does not silently replace untrusted or corrupt alert incident state', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'fa-alert-incidents-invalid-'));
+  const stateFile = join(temp, 'incidents.json');
+  try {
+    writeFileSync(stateFile, '[]', { mode: 0o600 });
+    chmodSync(stateFile, 0o644);
+    assert.throws(() => createDedupeStore({ stateFile }), /cannot be loaded safely/);
+    chmodSync(stateFile, 0o600);
+    writeFileSync(stateFile, '[["synthetic",{"issueNumber":0,"lastActiveAt":1}]]');
+    assert.throws(() => createDedupeStore({ stateFile }), /cannot be loaded safely/);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('a confirmed issue with unavailable durable state yields failures until it is safely recorded', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'fa-alert-incidents-write-'));
+  const parent = join(temp, 'not-yet-available');
+  const stateFile = join(parent, 'incidents.json');
+  const router = await startRouter({ dedupeStore: createDedupeStore({ stateFile }) });
+  try {
+    const payload = createGrafanaPayload({ startsAt: '2026-12-19T13:00:00Z' });
+    assert.equal((await postGrafana(router.url, payload)).status, 503);
+    assert.equal((await postGrafana(router.url, payload)).status, 503);
+    assert.equal(router.githubClient.requests.length, 1);
+    mkdirSync(parent, { mode: 0o700 });
+    const retry = await postGrafana(router.url, payload);
+    assert.equal(retry.status, 202);
+    assert.equal((await retry.json()).deduped, 1);
+    assert.equal(router.githubClient.requests.length, 1);
+    assert.equal(statSync(stateFile).mode & 0o777, 0o600);
+  } finally {
+    await router.close();
+    rmSync(temp, { recursive: true, force: true });
   }
 });
 

@@ -8,6 +8,9 @@ Type=simple
 Environment=FA_ENVIRONMENT=dev
 Environment=FA_ALERT_ROUTER_BIND_HOST=127.0.0.1
 Environment=PORT=9002
+StateDirectory=fa-alert-router
+StateDirectoryMode=0700
+Environment=FA_ALERT_ROUTER_STATE_FILE=/var/lib/fa-alert-router/incidents.json
 EnvironmentFile=-/etc/fa/observability.env
 User=fa-deploy
 ExecStart=/usr/bin/env bash -lc 'cd "${FA_DEV_DEPLOY_ROOT:?}" && exec /usr/bin/node scripts/observability/alert-router.mjs'

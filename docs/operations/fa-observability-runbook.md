@@ -416,3 +416,20 @@ Rotate GitHub token:
 3. Update PROD Secret Manager.
 4. Restart `fa-alert-router`.
 5. Send the sample payload and verify issue creation.
+
+## Alert incident identity on Home Dev
+
+Real Grafana events carry a fingerprint and `startsAt`. The router treats that
+pair as one incident even if Grafana repeats the firing after the historical
+15-minute window. A later incident with the same labels and a later
+`startsAt` gets its own issue. A resolved receipt updates the matching issue
+once. Test or legacy payloads without a valid start use the bounded legacy
+fingerprint window.
+
+Use the reviewed Home Dev systemd unit to persist confirmed issue IDs in the
+dedicated owner-only state directory. No webhook or GitHub credentials are
+stored there. Keep the state through service restart and rollback. Do not
+discard it to recover from an access or format error; inspect with the
+privileged operator and reconcile exact existing issues before replaying an
+ambiguous delivery. Conversion changes no existing GitHub issues and a restart
+is required for the currently running router to load the reviewed code/unit.

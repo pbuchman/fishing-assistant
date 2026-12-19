@@ -75,12 +75,13 @@ function main() {
   }
 
   const releaseSha = process.env['FA_RELEASE_SHA'];
+  const stateFile = process.env['FA_ALERT_ROUTER_STATE_FILE'];
   /** @type {Parameters<typeof createAlertRouterServer>[0]} */
   const serverOptions = {
     secret: requiredEnv('FA_ALERT_ROUTER_WEBHOOK_SECRET'),
     repository: requiredEnv('FA_ALERT_ROUTER_GITHUB_REPOSITORY'),
     grafanaInstanceUrl: requiredEnv('FA_GRAFANA_INSTANCE_URL'),
-    dedupeStore: createDedupeStore(),
+    dedupeStore: createDedupeStore(stateFile === undefined ? {} : { stateFile }),
     githubClient: createGitHubIssuesClient({
       repository: requiredEnv('FA_ALERT_ROUTER_GITHUB_REPOSITORY'),
       token: requiredEnv('FA_ALERT_ROUTER_GITHUB_TOKEN'),
