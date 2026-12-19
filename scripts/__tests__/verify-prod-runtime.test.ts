@@ -272,7 +272,7 @@ const validProdObservabilityFiles = {
   'scripts/hetzner/load-observability-env.sh':
     'OUTPUT_FILE="${OUTPUT_FILE:-/etc/fa/observability.env}"\nFA_GRAFANA_INSTANCE_URL="${FA_GRAFANA_INSTANCE_URL:-}"\nFA_GRAFANA_LOKI_DATASOURCE_UID="${FA_GRAFANA_LOKI_DATASOURCE_UID:-}"\nFA_ALERT_ROUTER_WEBHOOK_URL="${FA_ALERT_ROUTER_WEBHOOK_URL:-}"\nFA_GRAFANA_LOKI_URL\nFA_GRAFANA_LOKI_USERNAME\nFA_GRAFANA_LOKI_TOKEN\nFA_ALERT_ROUTER_WEBHOOK_SECRET\nFA_ALERT_ROUTER_GITHUB_TOKEN\n',
   'scripts/hetzner/install-observability.sh':
-    'require_prod\nnode "${REPO_ROOT}/scripts/observability/render-alloy-config.mjs" --environment prod --host "${target_host}" --sha "${deploy_sha}" --output /etc/fa/alloy/fa.alloy\ninstall -m 0644 "${REPO_ROOT}/scripts/observability/fa-alloy.service" /etc/systemd/system/fa-alloy.service\ninstall -m 0644 "${REPO_ROOT}/scripts/hetzner/fa-alert-router.service" /etc/systemd/system/fa-alert-router.service\nsystemctl daemon-reload\nsystemctl restart fa-alloy\nsystemctl restart fa-alert-router\n',
+    "#!/usr/bin/env bash\nset -euo pipefail\n\nprintf '%s\\n' 'Hetzner observability installer retired; no deployment performed. See docs/operations/fa-home-prod-monitoring.md.' >&2\nexit 1\n",
   'scripts/hetzner/fa-alert-router.service':
     'Environment=FA_ALERT_ROUTER_BIND_HOST=127.0.0.1\nEnvironment=PORT=9002\nEnvironmentFile=-/etc/fa/observability.env\nExecStart=/usr/bin/node /opt/fishing-assistant/current/scripts/observability/alert-router.mjs\n',
 };
@@ -655,8 +655,26 @@ install_service_account_keys
     );
   });
 
-  it('accepts production observability runtime artifacts aligned with nginx and Docker logs', () => {
+  it('accepts historical log artifacts only with the retired Hetzner installer', () => {
     expect(validateProdObservabilityRuntime(validProdObservabilityFiles)).toEqual([]);
+  });
+
+  it('rejects short-circuited success or hidden operational lines in the retired wrapper', () => {
+    const stub = validProdObservabilityFiles['scripts/hetzner/install-observability.sh'];
+    for (const reintroduced of [
+      stub.replace('exit 1', 'exit 0'),
+      stub.replace('exit 1', 'systemctl restart fa-alloy\nexit 1'),
+      `${stub}systemctl restart fa-alloy\n`,
+    ]) {
+      expect(
+        validateProdObservabilityRuntime({
+          ...validProdObservabilityFiles,
+          'scripts/hetzner/install-observability.sh': reintroduced,
+        })
+      ).toContain(
+        'scripts/hetzner/install-observability.sh must be the unconditional retired stub without install commands'
+      );
+    }
   });
 
   it('rejects production observability runtime artifacts that miss Alloy install pieces or drift from log sources', () => {
@@ -681,7 +699,7 @@ install_service_account_keys
         'scripts/observability/templates/fa-prod.alloy.tmpl must collect nginx logs from /var/log/nginx/*.log',
         'scripts/observability/templates/fa-prod.alloy.tmpl must collect fa-alert-router journald logs',
         'scripts/hetzner/load-observability-env.sh must write /etc/fa/observability.env from FA Grafana and alert-router values',
-        'scripts/hetzner/install-observability.sh must render prod Alloy config and install fa-alloy plus fa-alert-router systemd units',
+        'scripts/hetzner/install-observability.sh must be the unconditional retired stub without install commands',
       ])
     );
   });

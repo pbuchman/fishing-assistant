@@ -10,6 +10,10 @@ import {
   getGeneratedOutputs,
   loadServiceManifest,
 } from './generate-service-wiring.mjs';
+import {
+  invalidRetiredInstaller,
+  isRetiredHetznerInstaller,
+} from './observability/verify-retired-hetzner-installer.mjs';
 import { findForeignProductEnvReferences, findGenericProductEnvAliases } from './verify-env.mjs';
 
 const modulePath = fileURLToPath(import.meta.url);
@@ -2348,28 +2352,6 @@ function hasAlloyInstallSteps(source, scoped = false) {
 }
 
 /**
- * @param {string} source
- * @returns {boolean}
- */
-function hasAlloyDockerGroupAccess(source) {
-  return source.includes('docker') && /\busermod\s+-aG\b[\s\S]*\balloy\b/.test(source);
-}
-
-/**
- * @param {string} source
- * @returns {boolean}
- */
-function hasAlertRouterInstallSteps(source) {
-  return (
-    source.includes('--with-alert-router') &&
-    source.includes('/etc/systemd/system/fa-alert-router.service') &&
-    /systemctl\s+(?:enable\s+--now|enable\b[\s\S]*?(?:restart|start))\s+fa-alert-router/.test(
-      source
-    )
-  );
-}
-
-/**
  * @param {string} line
  * @returns {boolean}
  */
@@ -2613,29 +2595,7 @@ function validateObservabilityDeploymentArtifacts(root) {
 
   const prodInstall = readOptionalFile(root, 'scripts/hetzner/install-observability.sh');
   if (prodInstall !== undefined) {
-    if (!hasAlloyInstallSteps(prodInstall)) {
-      errors.push(
-        'scripts/hetzner/install-observability.sh must create /etc/fa/alloy, render config, install the fa-alloy unit, reload systemd, and enable/restart fa-alloy'
-      );
-    }
-
-    if (!hasAlloyDockerGroupAccess(prodInstall)) {
-      errors.push(
-        'scripts/hetzner/install-observability.sh must add the alloy user to the docker group before restarting fa-alloy'
-      );
-    }
-
-    if (!hasAlertRouterInstallSteps(prodInstall)) {
-      errors.push(
-        'scripts/hetzner/install-observability.sh must install and enable fa-alert-router when --with-alert-router is passed'
-      );
-    }
-
-    if (!hasAlertRouterEntrypointGuard(prodInstall)) {
-      errors.push(
-        'scripts/hetzner/install-observability.sh must fail --with-alert-router when scripts/observability/alert-router.mjs is missing'
-      );
-    }
+    if (!isRetiredHetznerInstaller(prodInstall)) errors.push(invalidRetiredInstaller);
 
     if (hasHardCodedObservabilitySecret(prodInstall)) {
       errors.push(
