@@ -112,7 +112,11 @@ const productEnvSurfacePrefixes = [
   '.github/workflows/',
   'terraform/hetzner-prod/',
 ];
-const productEnvSurfaceFiles = new Set(['ecosystem.config.cjs', 'ecosystem.config.prod.cjs']);
+const productEnvSurfaceFiles = new Set([
+  'ecosystem.config.cjs',
+  'ecosystem.config.prod.cjs',
+  'docs/operations/retired/hetzner-deploy.workflow.yml',
+]);
 const genericProductEnvAliases = new Set([
   'APP_ROOT',
   'DEPLOY_SCRIPT',

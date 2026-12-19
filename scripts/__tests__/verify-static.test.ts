@@ -1292,7 +1292,11 @@ function withStaticFixture<T>(files: Record<string, string | null>, run: (root: 
       'terraform/hetzner-prod/cloud-init.yaml.tftpl',
       cloudInitWithNarrowSudoWrappers
     );
-    writeFile(root, '.github/workflows/deploy.yml', deployWorkflowWithProdMainAncestryCheck);
+    writeFile(
+      root,
+      'docs/operations/retired/hetzner-deploy.workflow.yml',
+      deployWorkflowWithProdMainAncestryCheck
+    );
     writeFile(
       root,
       'docs/operations/fa-mvp-runbook.md',
@@ -2174,7 +2178,7 @@ describe('static verifier', () => {
         'docker/prod/Dockerfile': null,
         'terraform/gcp-data-plane/main.tf': null,
         'terraform/hetzner-prod/hetzner.tf': null,
-        '.github/workflows/deploy.yml': null,
+        'docs/operations/retired/hetzner-deploy.workflow.yml': null,
         'docs/operations/fa-mvp-runbook.md': null,
         'docs/operations/fa-observability-runbook.md': null,
       },
@@ -2194,7 +2198,7 @@ describe('static verifier', () => {
             'Missing deployment artifact: docker/prod/Dockerfile',
             'Missing deployment artifact: terraform/gcp-data-plane/main.tf',
             'Missing deployment artifact: terraform/hetzner-prod/hetzner.tf',
-            'Missing deployment artifact: .github/workflows/deploy.yml',
+            'Missing deployment artifact: docs/operations/retired/hetzner-deploy.workflow.yml',
             'Missing deployment artifact: docs/operations/fa-mvp-runbook.md',
             'Missing deployment artifact: docs/operations/fa-observability-runbook.md',
           ])
@@ -2376,7 +2380,7 @@ describe('static verifier', () => {
   it('rejects deploy workflows that do not require PROD refs to be on main', () => {
     withStaticFixture(
       {
-        '.github/workflows/deploy.yml': [
+        'docs/operations/retired/hetzner-deploy.workflow.yml': [
           'name: deploy',
           'jobs:',
           '  deploy:',
@@ -2393,7 +2397,7 @@ describe('static verifier', () => {
       },
       (root) => {
         expect(validateStaticRepository(root)).toContain(
-          '.github/workflows/deploy.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
+          'docs/operations/retired/hetzner-deploy.workflow.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
         );
       }
     );
@@ -2402,20 +2406,21 @@ describe('static verifier', () => {
   it('rejects deploy workflows without an explicit unmerged PROD debug override input', () => {
     withStaticFixture(
       {
-        '.github/workflows/deploy.yml': deployWorkflowWithProdMainAncestryCheck.replace(
-          [
-            '      allow_unmerged_prod_ref:',
-            '        description: Allow temporary production deploys from refs not merged to main',
-            '        type: boolean',
-            '        required: false',
-            '        default: false',
-          ].join('\n') + '\n',
-          ''
-        ),
+        'docs/operations/retired/hetzner-deploy.workflow.yml':
+          deployWorkflowWithProdMainAncestryCheck.replace(
+            [
+              '      allow_unmerged_prod_ref:',
+              '        description: Allow temporary production deploys from refs not merged to main',
+              '        type: boolean',
+              '        required: false',
+              '        default: false',
+            ].join('\n') + '\n',
+            ''
+          ),
       },
       (root) => {
         expect(validateStaticRepository(root)).toContain(
-          '.github/workflows/deploy.yml must define allow_unmerged_prod_ref workflow_dispatch input with default false'
+          'docs/operations/retired/hetzner-deploy.workflow.yml must define allow_unmerged_prod_ref workflow_dispatch input with default false'
         );
       }
     );
@@ -2424,14 +2429,15 @@ describe('static verifier', () => {
   it('rejects PROD ancestry checks that ignore the explicit unmerged-ref override input', () => {
     withStaticFixture(
       {
-        '.github/workflows/deploy.yml': deployWorkflowWithProdMainAncestryCheck.replace(
-          "        if: ${{ inputs.environment == 'prod' && inputs.allow_unmerged_prod_ref != true }}",
-          "        if: ${{ inputs.environment == 'prod' }}"
-        ),
+        'docs/operations/retired/hetzner-deploy.workflow.yml':
+          deployWorkflowWithProdMainAncestryCheck.replace(
+            "        if: ${{ inputs.environment == 'prod' && inputs.allow_unmerged_prod_ref != true }}",
+            "        if: ${{ inputs.environment == 'prod' }}"
+          ),
       },
       (root) => {
         expect(validateStaticRepository(root)).toContain(
-          '.github/workflows/deploy.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
+          'docs/operations/retired/hetzner-deploy.workflow.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
         );
       }
     );
@@ -2440,7 +2446,7 @@ describe('static verifier', () => {
   it('rejects commented-out PROD ancestry checks', () => {
     withStaticFixture(
       {
-        '.github/workflows/deploy.yml': [
+        'docs/operations/retired/hetzner-deploy.workflow.yml': [
           'name: deploy',
           'jobs:',
           '  deploy:',
@@ -2465,7 +2471,7 @@ describe('static verifier', () => {
       },
       (root) => {
         expect(validateStaticRepository(root)).toContain(
-          '.github/workflows/deploy.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
+          'docs/operations/retired/hetzner-deploy.workflow.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
         );
       }
     );
@@ -2473,7 +2479,7 @@ describe('static verifier', () => {
 
   it('rejects ancestry checks that are not gated to PROD before the PROD deploy step', () => {
     const expectedError =
-      '.github/workflows/deploy.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true';
+      'docs/operations/retired/hetzner-deploy.workflow.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true';
 
     for (const [name, condition] of [
       ['dev-only', "        if: ${{ inputs.environment == 'dev' }}"],
@@ -2481,7 +2487,7 @@ describe('static verifier', () => {
     ] as const) {
       withStaticFixture(
         {
-          '.github/workflows/deploy.yml': [
+          'docs/operations/retired/hetzner-deploy.workflow.yml': [
             'name: deploy',
             'jobs:',
             '  deploy:',
@@ -2517,7 +2523,7 @@ describe('static verifier', () => {
   it('rejects PROD ancestry checks that run after the PROD deploy step', () => {
     withStaticFixture(
       {
-        '.github/workflows/deploy.yml': [
+        'docs/operations/retired/hetzner-deploy.workflow.yml': [
           'name: deploy',
           'jobs:',
           '  deploy:',
@@ -2543,7 +2549,7 @@ describe('static verifier', () => {
       },
       (root) => {
         expect(validateStaticRepository(root)).toContain(
-          '.github/workflows/deploy.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
+          'docs/operations/retired/hetzner-deploy.workflow.yml must require PROD deploy refs to be ancestors of origin/main unless allow_unmerged_prod_ref is explicitly true'
         );
       }
     );
@@ -2552,14 +2558,15 @@ describe('static verifier', () => {
   it('requires the PROD workflow to pass the pinned Hetzner host key fingerprint secret', () => {
     withStaticFixture(
       {
-        '.github/workflows/deploy.yml': deployWorkflowWithProdMainAncestryCheck.replace(
-          '          FA_HETZNER_PROD_HOST_KEY_SHA256: ${{ secrets.FA_HETZNER_PROD_HOST_KEY_SHA256 }}\n',
-          ''
-        ),
+        'docs/operations/retired/hetzner-deploy.workflow.yml':
+          deployWorkflowWithProdMainAncestryCheck.replace(
+            '          FA_HETZNER_PROD_HOST_KEY_SHA256: ${{ secrets.FA_HETZNER_PROD_HOST_KEY_SHA256 }}\n',
+            ''
+          ),
       },
       (root) => {
         expect(validateStaticRepository(root)).toContain(
-          '.github/workflows/deploy.yml must pass FA_HETZNER_PROD_HOST_KEY_SHA256 from GitHub secrets to the PROD deploy step'
+          'docs/operations/retired/hetzner-deploy.workflow.yml must pass FA_HETZNER_PROD_HOST_KEY_SHA256 from GitHub secrets to the PROD deploy step'
         );
       }
     );
@@ -2627,13 +2634,13 @@ describe('static verifier', () => {
 
     withStaticFixture(
       {
-        '.github/workflows/deploy.yml': workflowWithoutBootstrapEscapeHatch,
+        'docs/operations/retired/hetzner-deploy.workflow.yml': workflowWithoutBootstrapEscapeHatch,
       },
       (root) => {
         expect(validateStaticRepository(root)).toEqual(
           expect.arrayContaining([
-            '.github/workflows/deploy.yml must define bootstrap_origin_http_only workflow_dispatch input with default false',
-            '.github/workflows/deploy.yml must pass --bootstrap-origin-http-only to the PROD deploy script only when bootstrap_origin_http_only is true',
+            'docs/operations/retired/hetzner-deploy.workflow.yml must define bootstrap_origin_http_only workflow_dispatch input with default false',
+            'docs/operations/retired/hetzner-deploy.workflow.yml must pass --bootstrap-origin-http-only to the PROD deploy script only when bootstrap_origin_http_only is true',
           ])
         );
       }
@@ -2980,10 +2987,11 @@ describe('static verifier', () => {
   it('rejects production deploy wiring that omits browser-safe Auth0 GitHub vars or wrapper arguments', () => {
     withStaticFixture(
       {
-        '.github/workflows/deploy.yml': deployWorkflowWithProdMainAncestryCheck
-          .replace('          FA_AUTH0_DOMAIN: ${{ vars.FA_AUTH0_DOMAIN }}\n', '')
-          .replace('          FA_AUTH0_CLIENT_ID: ${{ vars.FA_AUTH0_CLIENT_ID }}\n', '')
-          .replace('          FA_AUTH0_AUDIENCE: ${{ vars.FA_AUTH0_AUDIENCE }}\n', ''),
+        'docs/operations/retired/hetzner-deploy.workflow.yml':
+          deployWorkflowWithProdMainAncestryCheck
+            .replace('          FA_AUTH0_DOMAIN: ${{ vars.FA_AUTH0_DOMAIN }}\n', '')
+            .replace('          FA_AUTH0_CLIENT_ID: ${{ vars.FA_AUTH0_CLIENT_ID }}\n', '')
+            .replace('          FA_AUTH0_AUDIENCE: ${{ vars.FA_AUTH0_AUDIENCE }}\n', ''),
         'scripts/hetzner/github-actions-deploy.sh': githubActionsDeployWithPinnedHostTrust
           .replace('  [[ -n "${FA_AUTH0_DOMAIN}" ]] || fail "FA_AUTH0_DOMAIN is required"\n', '')
           .replace(
@@ -3002,9 +3010,9 @@ describe('static verifier', () => {
       (root) => {
         expect(validateStaticRepository(root)).toEqual(
           expect.arrayContaining([
-            '.github/workflows/deploy.yml must pass browser-safe FA_AUTH0_DOMAIN from GitHub vars to the PROD deploy step',
-            '.github/workflows/deploy.yml must pass browser-safe FA_AUTH0_CLIENT_ID from GitHub vars to the PROD deploy step',
-            '.github/workflows/deploy.yml must pass browser-safe FA_AUTH0_AUDIENCE from GitHub vars to the PROD deploy step',
+            'docs/operations/retired/hetzner-deploy.workflow.yml must pass browser-safe FA_AUTH0_DOMAIN from GitHub vars to the PROD deploy step',
+            'docs/operations/retired/hetzner-deploy.workflow.yml must pass browser-safe FA_AUTH0_CLIENT_ID from GitHub vars to the PROD deploy step',
+            'docs/operations/retired/hetzner-deploy.workflow.yml must pass browser-safe FA_AUTH0_AUDIENCE from GitHub vars to the PROD deploy step',
             'scripts/hetzner/github-actions-deploy.sh must pass browser-safe Auth0 runtime config to fa-load-secrets through explicit wrapper arguments',
           ])
         );
@@ -3167,7 +3175,7 @@ describe('static verifier', () => {
   it('rejects admin credential references in GitHub Actions and production runtime surfaces', () => {
     withStaticFixture(
       {
-        '.github/workflows/deploy.yml': `${deployWorkflowWithProdMainAncestryCheck}\nFA_GCP_ADMIN_KEY_FILE: bad\n`,
+        'docs/operations/retired/hetzner-deploy.workflow.yml': `${deployWorkflowWithProdMainAncestryCheck}\nFA_GCP_ADMIN_KEY_FILE: bad\n`,
         '.env.prod.example':
           'GOOGLE_APPLICATION_CREDENTIALS=/home/operator/.config/gcloud/fa-admin-key.json\n',
         'scripts/hetzner/load-secrets.sh':
@@ -3183,7 +3191,7 @@ describe('static verifier', () => {
       (root) => {
         expect(validateStaticRepository(root)).toEqual(
           expect.arrayContaining([
-            '.github/workflows/deploy.yml must not reference admin service-account credentials',
+            'docs/operations/retired/hetzner-deploy.workflow.yml must not reference admin service-account credentials',
             '.env.prod.example must not reference admin service-account credentials',
             'scripts/hetzner/load-secrets.sh must not reference admin service-account credentials',
             'scripts/hetzner/provision.sh must not reference admin service-account credentials',
@@ -3482,7 +3490,7 @@ describe('static verifier', () => {
           '      echo "${RUNTIME_SA_KEY_FILE}"',
           '',
         ].join('\n'),
-        '.github/workflows/deploy.yml': [
+        'docs/operations/retired/hetzner-deploy.workflow.yml': [
           'name: deploy',
           'jobs:',
           '  deploy:',
@@ -3500,7 +3508,7 @@ describe('static verifier', () => {
           .sort();
 
         expect(genericAliasErrors).toEqual([
-          'Forbidden generic product env alias in .github/workflows/deploy.yml: REPO_CLONE_PATH',
+          'Forbidden generic product env alias in docs/operations/retired/hetzner-deploy.workflow.yml: REPO_CLONE_PATH',
           'Forbidden generic product env alias in scripts/deploy/deploy-dev.sh: DEPLOY_SCRIPT, REMOTE_URL, REPO_PATH, SOURCE_REPO',
           'Forbidden generic product env alias in scripts/hetzner/deploy-web.sh: ENV_FILE, REPO_CLONE_PATH, REPO_DIR, WEB_CURRENT, WEB_PUBLISH_DIR, WEB_RELEASES_DIR',
           'Forbidden generic product env alias in scripts/hetzner/load-secrets.sh: RUNTIME_SA_KEY_FILE',
@@ -3558,7 +3566,7 @@ describe('static verifier', () => {
           '      echo "${runtime_sa_key_file}"',
           '',
         ].join('\n'),
-        '.github/workflows/deploy.yml': [
+        'docs/operations/retired/hetzner-deploy.workflow.yml': [
           'name: deploy',
           'jobs:',
           '  deploy:',

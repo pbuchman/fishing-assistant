@@ -36,7 +36,10 @@ test('independent audit preserves full quality/prod and local audit contracts', 
   const script = readFileSync(path.join(root, 'scripts/ci.mjs'), 'utf8');
   assert.match(script, /\['Security audit', 'pnpm', \['run', 'security:audit'\]\]/);
   assert.match(script, /process.argv.includes\('--without-audit'\)/);
-  const deploy = readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8');
+  const deploy = readFileSync(
+    path.join(root, 'docs/operations/retired/hetzner-deploy.workflow.yml'),
+    'utf8'
+  );
   assert.match(deploy, /ci\.yml\/runs\?head_sha=\$\{FA_DEPLOY_SHA\}&status=success/);
   assert.match(deploy, /run: pnpm run ci:prod/);
 });
@@ -150,4 +153,21 @@ test('historical bootstrap exclusions survive newer manifest and lock versions',
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
+});
+
+test('the retired deploy cannot start and the only dispatch is read-only main verification', () => {
+  const historical = spawnSync('bash', ['scripts/hetzner/github-actions-deploy.sh'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.equal(historical.status, 1);
+  assert.match(historical.stderr, /Hetzner deployment is retired/);
+  const workflow = readFileSync(path.join(root, '.github/workflows/verify-production.yml'), 'utf8');
+  assert.match(workflow, /test "\$GITHUB_REF" = refs\/heads\/main/);
+  assert.match(workflow, /branches\/main.*commit\.sha/);
+  assert.match(workflow, /ci\.yml\/runs\?head_sha=\$GITHUB_SHA&event=push&status=success/);
+  assert.match(workflow, /contents: read/);
+  assert.match(workflow, /actions: read/);
+  assert.match(workflow, /persist-credentials: false/);
+  assert.doesNotMatch(workflow, /secrets\.|ssh|rsync|:\s*write\b|--admin|allow_unmerged/);
 });

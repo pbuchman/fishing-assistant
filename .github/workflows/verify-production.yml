@@ -1,0 +1,32 @@
+name: Verify Home Dev production
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-production:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exact current main and its successful push CI
+        env:
+          FA_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          github_read() {
+            printf 'Authorization: Bearer %s\n' "$FA_GITHUB_TOKEN" |
+              curl --fail --silent --show-error --max-time 10 --header @- "https://api.github.com/$1"
+          }
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(github_read "repos/$GITHUB_REPOSITORY/branches/main" | jq -r .commit.sha)" = "$GITHUB_SHA"
+          test "$(github_read "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success" | jq -r '.total_count > 0')" = true
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify the direct production edge and its deployed version
+        run: node scripts/dev-host/verify-home-prod-public.mjs "$GITHUB_SHA"

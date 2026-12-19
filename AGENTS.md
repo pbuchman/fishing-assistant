@@ -82,7 +82,7 @@ accessible Knowledge Base is missing information.
   config, Auth0 verifier env, same-origin `/api/users`, and internal-auth
   service URLs/tokens.
 - API routing must follow the checked-in service-manifest pattern: frontend
-  uses same-origin `/api/*`; Vite, DEV Caddy, PROD nginx, and Terraform wiring
+  uses same-origin `/api/*`; Vite, Home Dev Caddy, and retained historical wiring
   are generated or verified from one manifest.
 - Keep local secrets, service account keys, `.env.*.local`, and `.envrc`
   untracked.
@@ -94,23 +94,13 @@ accessible Knowledge Base is missing information.
 
 ## Environments
 
-| Environment | Target                                  | Manager                                           | Deployment                                                         |
-| ----------- | --------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------ |
-| `local`     | current checkout                        | PM2 + Vite dev server                             | none; manual `pnpm run dev`                                        |
-| `dev`       | `home-dev` deploy clone                 | PM2 + built web preview behind DEV edge routing   | GitHub webhook after merge/push to `main`, plus Codex deploy skill |
-| `prod`      | Hetzner static primary IPv4 + `cx33` VM | nginx + one Docker container running PM2 services | Codex deploy skill / GitHub Actions                                |
+- `local`: watched PM2 + Vite in a working checkout. This is not a deployed environment.
+- `prod`: one deployment on the Home Dev host, behind Caddy and the existing tunnel.
+  Use `https://fishing-assistant.online`; the former dev hostname is a compatibility
+  alias for the same runtime, not a second instance.
 
-`local` is not a deployed environment. It is the current working checkout used
-by humans and agents to run the full app locally against the real FA GCP data
-plane without deploying to DEV. Treat any current checkout context as `local`,
-not as `dev`.
-
-`dev` is not GCP. It runs from the deploy clone on `dev-host` through the DEV
-runtime defined in this repository.
-
-`prod` uses a Hetzner static primary IPv4, a `cx33` VM, host nginx, and one
-Docker container running PM2-managed backend services. GCP is retained for
-Firestore, Secret Manager, Firestore backups, and public share artifacts.
+The runtime and its existing users/data stay on the configured GCP and Auth0 services.
+Historical Hetzner, Docker and nginx files are retained for review, not deployment.
 
 ## Local Runtime
 
@@ -155,7 +145,7 @@ presence, and browser console/API errors. The Auth0 application used by
 notably `http://127.0.0.1:3100` for web origins/CORS and the exact local
 callback redirect URI requested by the app.
 
-Local and DEV browser test credentials live outside this repository at:
+Local and application browser test credentials live outside this repository at:
 
 ```text
 $HOME/.config/fishing-assistant/logins.md
@@ -165,110 +155,17 @@ Keep this file untracked and `chmod 600`. Each test account entry must record
 the email, environment, user role, user access tier, current account state, and
 intended automated-testing use. Do not commit test passwords.
 
-## DEV Deployment
+## Production Deployment
 
-DEV lives in the deploy clone on `dev-host`:
-
-```text
-$HOME/deploy/fishing-assistant
-```
-
-DEV uses `.env.dev.local`, `.envrc`, PM2, the tracked PM2 app config, the built
-web bundle served through Vite preview, and the GitHub webhook handler.
-
-The GitHub webhook handler must:
-
-- verify `X-Hub-Signature-256`
-- accept `push` events
-- deploy only `main` for automatic DEV updates
-- fetch and reset the deploy clone to `origin/main`
-- run `pnpm install --frozen-lockfile`
-- regenerate service wiring
-- verify service wiring and env
-- run the required build
-- reload all FA PM2 services after each accepted `main` push
-- return a clear JSON status
-
-The current DEV reliability baseline is a full FA PM2 reload after accepted
-`main` pushes. The finer affected-service restart matrix is an optimization,
-not a current correctness requirement.
-
-FA webhook:
-
-```text
-origin: https://dev.fishing-assistant.online
-service: fa-webhook-handler
-port: 9001
-health path: local http://localhost:9001/health
-webhook path: /webhook on the dedicated FA DEV origin
-repo: $HOME/deploy/fishing-assistant
-implementation: scripts/dev-host/webhook-handler.mjs
-deploy script: scripts/deploy/deploy-dev.sh
-```
-
-## PROD Deployment
-
-PROD app compute runs on Hetzner host nginx plus one Docker container running
-PM2-managed backend services, not on GCP. GCP remains the retained data plane
-for Firestore, Secret Manager, Firestore backups, and public share artifacts in
-the project configured by `FA_GCP_PROJECT_ID`.
-
-Production runtime layout:
-
-```text
-/opt/fishing-assistant/releases/<sha>
-/opt/fishing-assistant/current
-/etc/fa/.env.prod
-/etc/fa/observability.env
-/etc/fa/keys/runtime-sa-key.json
-/etc/fa/keys/provisioner-sa-key.json
-/run/secrets/fa-runtime-sa-key.json (read-only container mount)
-/var/www/fa/releases/<sha>
-/var/www/fa/current
-Docker container: fa-services
-```
-
-nginx serves the built React app and proxies same-origin `/api/*` paths to
-backend ports published by Docker on host loopback only. Public nginx must not
-expose `/api/*/internal/*`. Public share artifacts are stored in the
-Terraform-owned shared-content GCS bucket and served through nginx at
-`https://fishing-assistant.online/share/<slug>`.
-
-Public origins:
-
-```text
-DEV:  https://dev.fishing-assistant.online
-PROD: https://fishing-assistant.online
-```
-
-Operational deployment details live in
-`docs/operations/fa-mvp-runbook.md`. Observability details live in
-`docs/operations/fa-observability-runbook.md`. Link to those files only for
-deployment/runtime or observability work.
-
-## Deploy Skill
-
-The repository must include a Codex deploy skill:
-
-```text
-.codex/skills/deploy/SKILL.md
-```
-
-Use it whenever the user asks to deploy.
-
-Environment resolution:
-
-- If the user says `prod`, `production`, or `hetzner`, deploy `prod`.
-- If the user says `dev`, `dev-host`, or nothing, deploy `dev`.
-- Default is `dev`.
-
-The deploy skill deploys committed state from the current branch. If the
-worktree has uncommitted changes, stop and explain that only committed code is
-deployable.
-
-DEV deploys run generated-config/env verification and build before PM2
-restarts. PROD deploys run `pnpm run ci:prod` or an equivalent GitHub Actions
-gate before SSH deploy to Hetzner.
+See [.codex/skills/deploy/SKILL.md](.codex/skills/deploy/SKILL.md) and
+[the Home Dev cutover runbook](docs/operations/home-dev-prod-cutover.md).
+The signed GitHub main webhook owns automatic activation of the existing
+`$HOME/deploy/fishing-assistant` checkout. It drives the legacy-named
+`scripts/deploy/deploy-dev.sh` (which targets Home Dev, not a second runtime).
+Confirm the exact PR head passed CI before merge. The main push is consequential
+because it queues deployment; use only the merged SHA and verify its push CI,
+queue outcome and deployed version. GitHub's verification workflow observes
+production but cannot deploy it. Do not use the historical Hetzner scripts.
 
 ## Environment Files
 
@@ -346,11 +243,8 @@ GOOGLE_APPLICATION_CREDENTIALS=$FA_GCP_ADMIN_KEY_FILE
 GOOGLE_CLOUD_PROJECT=$FA_GCP_PROJECT_ID
 ```
 
-Terraform for production compute belongs in `terraform/hetzner-prod/` and must
-use the Hetzner provider plus the checked-in FA runtime/bootstrap pattern. The
-retained GCP root should own only Firestore, Secret Manager, Firestore backup
-and public share artifact buckets, and the service accounts/IAM needed for
-those resources.
+Public ingress ownership lives in the Home Dev Cloudflare infrastructure repository.
+The historical Terraform under `terraform/hetzner-prod/` is not a deployment path.
 
 ## Architecture Rules
 
