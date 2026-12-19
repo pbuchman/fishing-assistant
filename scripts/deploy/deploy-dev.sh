@@ -11,6 +11,7 @@ mode="deploy"
 latest_main=0
 resume_after_checkout=0
 previous_sha=""
+active_environment="dev"
 FA_DEV_STATE_DIR="${FA_DEV_STATE_DIR:-${HOME}/.local/state/fishing-assistant/deploy}"
 FA_DEV_REPO_PATH="${FA_DEV_REPO_PATH:-${HOME}/deploy/fishing-assistant}"
 FA_DEV_ORIGIN="${FA_DEV_ORIGIN:-https://dev.fishing-assistant.online}"
@@ -95,12 +96,10 @@ wait_for_health() {
 wait_for_edge_health() {
   local url="$1"
   local deadline=$((SECONDS + 90))
-  local curl_args=(--fail --silent --show-error --max-time 5)
-
+  local status=""
   while ((SECONDS < deadline)); do
-    if curl "${curl_args[@]}" "${url}" >/dev/null; then
-      return 0
-    fi
+    status="$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "${url}")" || status=""
+    [[ "${status}" != "200" ]] || return 0
     sleep 3
   done
 
@@ -111,6 +110,25 @@ ensure_dev_env_files() {
   [[ -f .envrc ]] || fail "DEV deploy clone is missing .envrc; copy .envrc.example to .envrc and run direnv allow"
   [[ -f .env.dev.local ]] ||
     fail "DEV deploy clone is missing .env.dev.local; copy .env.dev.example to .env.dev.local and fill local secrets"
+}
+
+configure_home_dev_target() {
+  local target=""
+  target="$(cd "${FA_DEV_REPO_PATH}"; direnv exec . node scripts/dev-setup.mjs --home-dev-origin)" ||
+    fail "Home Dev deployment profile validation failed"
+  case "${target}" in
+    legacy) ;;
+    https://fishing-assistant.online)
+      [[ "$(hostname -s)" == "home-dev" && "${branch}" == "main" &&
+         "${source_repo}" == "https://github.com/pbuchman/fishing-assistant.git" &&
+         "${remote_url}" == "${source_repo}" ]] ||
+        fail "Home Dev PROD requires the production host and the canonical main branch"
+      active_environment="prod"
+      FA_DEV_ORIGIN="${target}"
+      FA_DEV_PUBLIC_ORIGIN="${target}"
+      ;;
+    *) fail "Home Dev deployment profile returned an unsupported target" ;;
+  esac
 }
 
 normalize_origin() {
@@ -196,7 +214,6 @@ prepare_checkout() {
     fail "Resumed checkout has uncommitted or untracked files"
   cd "${FA_DEV_REPO_PATH}"
   ensure_dev_env_files
-  direnv exec . node scripts/dev-setup.mjs
   stage install
   direnv exec . pnpm install --frozen-lockfile
   direnv exec . pnpm run generate:service-wiring
@@ -207,7 +224,7 @@ prepare_checkout() {
   direnv exec . pnpm run verify:data-baseline
   stage build
   direnv exec . pnpm run build
-  node scripts/dev-host/release-state.mjs prepare "${deploy_sha}" "${FA_DEV_STATE_DIR}"
+  node scripts/dev-host/release-state.mjs prepare "${deploy_sha}" "${FA_DEV_STATE_DIR}" "${active_environment}"
   if [[ "${mode}" == "prepare" ]]; then
     printf '{"status":"prepared","sha":"%s"}\n' "${deploy_sha}"
     return
@@ -217,8 +234,7 @@ prepare_checkout() {
 
 activate_commit() {
   cd "${FA_DEV_REPO_PATH}"
-  direnv exec . node scripts/dev-setup.mjs
-  node scripts/dev-host/release-state.mjs verify "${deploy_sha}" "${FA_DEV_STATE_DIR}"
+  node scripts/dev-host/release-state.mjs verify "${deploy_sha}" "${FA_DEV_STATE_DIR}" "${active_environment}"
   stage activate
   mkdir -p "${FA_PM2_HOME}"
   FA_PM2_HOME="${FA_PM2_HOME}" env -u PORT direnv exec . node scripts/dev-host/ensure-pm2-version.mjs 9>&-
@@ -240,8 +256,8 @@ activate_commit() {
   printf '%s\n' "${deploy_sha}" > "${FA_DEV_STATE_DIR}/active-sha.tmp"
   mv "${FA_DEV_STATE_DIR}/active-sha.tmp" "${FA_DEV_STATE_DIR}/active-sha"
   stage completed
-  printf '{"status":"deployed","environment":"dev","branch":"%s","sha":"%s","previousSha":"%s"}\n' \
-    "${branch}" \
+  printf '{"status":"deployed","environment":"%s","branch":"%s","sha":"%s","previousSha":"%s"}\n' \
+    "${active_environment}" "${branch}" \
     "${deploy_sha}" \
     "${previous_sha:-}"
 }
@@ -285,6 +301,7 @@ main() {
   resolve_source_repo
   ensure_deploy_clone
   (cd "${FA_DEV_REPO_PATH}"; ensure_dev_env_files)
+  configure_home_dev_target
   if [[ "${resume_after_checkout}" == "1" ]]; then
     prepare_checkout
   elif [[ "${mode}" == "activate" ]]; then

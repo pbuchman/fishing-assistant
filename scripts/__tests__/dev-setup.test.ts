@@ -87,6 +87,38 @@ describe('local dev setup validator', () => {
     );
   });
 
+  it('accepts existing config as Home Dev PROD only with exact effective apex URLs', () => {
+    const apex = 'https://fishing-assistant.online';
+    const prodEnv = validEnv
+      .replace('FA_ENVIRONMENT=dev', 'FA_ENVIRONMENT=prod')
+      .replace('FA_WEB_APP_URL=https://dev.fishing-assistant.online', `FA_WEB_APP_URL=${apex}`)
+      .replace('FA_PUBLIC_ORIGIN=https://dev.fishing-assistant.online', `FA_PUBLIC_ORIGIN=${apex}`);
+    withLocalFixture(
+      { '.env.dev.local': prodEnv, '.envrc': 'dotenv .env.dev.local\n' },
+      (root, home) => {
+        const effective = {
+          HOME: home,
+          FA_ENVIRONMENT: 'prod',
+          FA_WEB_APP_URL: apex,
+          FA_PUBLIC_ORIGIN: apex,
+        };
+        expect(validateLocalSetup(root, effective)).toContain(
+          '.env.dev.local must set FA_ENVIRONMENT=dev'
+        );
+        expect(validateLocalSetup(root, effective, 'home-dev')).toEqual([]);
+        expect(
+          validateLocalSetup(
+            root,
+            { ...effective, FA_WEB_APP_URL: 'https://dev.fishing-assistant.online' },
+            'home-dev'
+          )
+        ).toContain(
+          'Home Dev PROD requires effective FA_WEB_APP_URL=https://fishing-assistant.online'
+        );
+      }
+    );
+  });
+
   it('rejects copied placeholders, the wrong data plane, and inherited emulators', () => {
     withLocalFixture(
       {

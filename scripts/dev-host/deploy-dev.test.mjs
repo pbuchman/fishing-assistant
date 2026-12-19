@@ -46,7 +46,7 @@ for (const failure of ['install', 'verify:env', 'build', 'none']) {
       writeFileSync(join(source, 'scripts/deploy/deploy-dev.sh'), readFileSync(script));
       mkdirSync(bin);
       writeFileSync(join(source, '.gitignore'), '.envrc\n.env.dev.local\napps/web/dist/\n');
-      writeFileSync(join(source, 'scripts/dev-setup.mjs'), 'process.exit(0);\n');
+      writeFileSync(join(source, 'scripts/dev-setup.mjs'), 'process.stdout.write("legacy\\n");\n');
       writeFileSync(
         join(source, 'scripts/dev-host/release-state.mjs'),
         readFileSync('scripts/dev-host/release-state.mjs')
@@ -102,6 +102,19 @@ if [[ "$*" == 'run build' ]]; then mkdir -p apps/web/dist; echo fixture > apps/w
       const calls = readFileSync(join(dir, 'calls'), 'utf8');
       assert.doesNotMatch(calls, /pm2/);
       assert.equal(existsSync(join(state, 'prepared.json')), failure === 'none');
+      if (failure === 'none') {
+        const profile = JSON.parse(readFileSync(join(state, 'prepared.json'), 'utf8'));
+        assert.equal(profile.environment, 'dev');
+        assert.throws(
+          () =>
+            execFileSync(
+              process.execPath,
+              ['scripts/dev-host/release-state.mjs', 'verify', sha, state, 'prod'],
+              { cwd: deploy, stdio: 'pipe' }
+            ),
+          /Prepared release changed/
+        );
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -143,7 +156,7 @@ test('executes checked-out deployment code after reset while retaining the lock'
     mkdirSync(join(source, 'scripts/deploy'), { recursive: true });
     mkdirSync(bin);
     writeFileSync(join(source, '.gitignore'), '.envrc\n.env.dev.local\napps/web/dist/\n');
-    writeFileSync(join(source, 'scripts/dev-setup.mjs'), 'process.exit(0);\n');
+    writeFileSync(join(source, 'scripts/dev-setup.mjs'), 'process.stdout.write("legacy\\n");\n');
     writeFileSync(
       join(source, 'scripts/dev-host/release-state.mjs'),
       readFileSync('scripts/dev-host/release-state.mjs')
@@ -279,6 +292,8 @@ test('unsupported historical driver fails before resetting the existing checkout
     mkdirSync(bin);
     isolatedPrerequisites(bin);
     writeFileSync(join(source, '.gitignore'), '.envrc\n.env.dev.local\n');
+    writeFileSync(join(source, 'scripts/dev-setup.mjs'), 'process.stdout.write("legacy\\n");\n');
+    writeFileSync(join(bin, 'direnv'), '#!/bin/bash\nshift 2\nexec "$@"\n', { mode: 0o755 });
     const driver = join(source, 'scripts/deploy/deploy-dev.sh');
     writeFileSync(driver, '#!/bin/bash\nexit 0\n');
     git('git', ['init', '-b', 'main'], source);
