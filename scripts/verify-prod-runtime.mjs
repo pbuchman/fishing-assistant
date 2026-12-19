@@ -7,6 +7,10 @@ import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { loadServiceManifest } from './generate-service-wiring.mjs';
+import {
+  invalidRetiredInstaller,
+  isRetiredHetznerInstaller,
+} from './observability/verify-retired-hetzner-installer.mjs';
 
 /** @typedef {{ name: string, cwd: string, env?: Record<string, string> }} Pm2App */
 /** @typedef {{ apps: Pm2App[] }} Pm2Config */
@@ -733,18 +737,8 @@ function validateProdObservabilityRuntime(sources) {
   }
 
   const prodInstall = sources['scripts/hetzner/install-observability.sh'];
-  if (
-    prodInstall !== undefined &&
-    (!prodInstall.includes('render-alloy-config.mjs') ||
-      !prodInstall.includes('--environment prod') ||
-      !prodInstall.includes('/etc/fa/alloy/fa.alloy') ||
-      !prodInstall.includes('/etc/systemd/system/fa-alloy.service') ||
-      !prodInstall.includes('/etc/systemd/system/fa-alert-router.service') ||
-      !prodInstall.includes('fa-alert-router'))
-  ) {
-    errors.push(
-      'scripts/hetzner/install-observability.sh must render prod Alloy config and install fa-alloy plus fa-alert-router systemd units'
-    );
+  if (prodInstall !== undefined && !isRetiredHetznerInstaller(prodInstall)) {
+    errors.push(invalidRetiredInstaller);
   }
 
   const prodEnvLoader = sources['scripts/hetzner/load-observability-env.sh'];

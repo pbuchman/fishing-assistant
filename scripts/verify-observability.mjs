@@ -356,7 +356,10 @@ function hasFaLogsDashboard(source) {
       content.includes('FA Log Volume by Service') &&
       content.includes('FA Auth Resolver Failures') &&
       content.includes('FA Auth Failure Events') &&
-      content.includes('FA User Service Health 5xx') &&
+      content.includes('FA Home Dev PROD API 5xx (last 5m)') &&
+      content.includes('FA Home Dev PROD Alloy Heartbeats (last 15m)') &&
+      content.includes('res.statusCode') &&
+      content.includes('fa_alloy_heartbeat_v1') &&
       content.includes('FA Usage Ingest Failures') &&
       content.includes('FA Knowledge Access Monitors') &&
       content.includes('{app="fishing-assistant"') &&

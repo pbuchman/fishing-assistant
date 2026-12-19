@@ -22,7 +22,7 @@ function usage() {
   return [
     'Usage:',
     '  node scripts/observability/render-alloy-config.mjs --environment dev --host dev-host --pm2-log-dir "$FA_PM2_LOG_DIR" --output /tmp/fa-dev.alloy',
-    '  node scripts/observability/render-alloy-config.mjs --environment prod --host hetzner-prod --sha <sha> --output /tmp/fa-prod.alloy',
+    '  node scripts/observability/render-alloy-config.mjs --environment prod --host home-dev --pm2-log-dir "$FA_PM2_LOG_DIR" --output /tmp/fa-prod.alloy',
   ].join('\n');
 }
 
@@ -142,7 +142,23 @@ function templatePathForEnvironment(environment) {
  */
 export function renderAlloyConfig(options) {
   const normalized = normalizeRenderOptions(options);
-  const template = readFileSync(templatePathForEnvironment(normalized.environment), 'utf8');
+  const isHomeProd = normalized.environment === 'prod' && normalized.host === 'home-dev';
+  if (
+    isHomeProd &&
+    (!/^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/u.test(normalized.pm2LogDir) ||
+      normalized.pm2LogDir.split('/').some((part) => part === '.' || part === '..'))
+  ) {
+    fail('The Home Dev production profile requires an explicit absolute PM2 log directory');
+  }
+  const base = readFileSync(
+    templatePathForEnvironment(isHomeProd ? 'dev' : normalized.environment),
+    'utf8'
+  );
+  // Home Dev has always used the same PM2 and namespaced journal sources.
+  // Select those sources by topology, not the public environment label.
+  const template = isHomeProd
+    ? `${base}\n${readFileSync(resolve(templateDir, 'fa-home-prod-heartbeat.alloy.tmpl'), 'utf8')}`
+    : base;
 
   return template
     .replaceAll('{{ENVIRONMENT}}', normalized.environment)

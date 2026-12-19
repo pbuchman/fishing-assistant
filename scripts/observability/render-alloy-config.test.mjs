@@ -49,6 +49,37 @@ test('renders PROD Docker and nginx sources with required labels', () => {
   assertRequiredLabels(rendered);
 });
 
+test('renders Home Dev PROD sources with independent heartbeat and no retired sources', () => {
+  const rendered = renderAlloyConfig({
+    environment: 'prod',
+    host: 'home-dev',
+    pm2LogDir: '/home/example/.pm2-fa/logs',
+  });
+  assert.match(rendered, /\/home\/example\/\.pm2-fa\/logs\/fa-user-service-\*\.log/);
+  assert.match(rendered, /_SYSTEMD_UNIT=fa-webhook-handler\.service/);
+  assert.match(rendered, /_SYSTEMD_UNIT=fa-alert-router\.service/);
+  assert.match(rendered, /_SYSTEMD_UNIT=fa-alloy-heartbeat\.service/);
+  assert.equal((rendered.match(/loki\.write "grafana_cloud"/g) ?? []).length, 1);
+  assert.doesNotMatch(rendered, /docker|nginx|env = "dev"|\{\{[A-Z_]+\}\}/);
+  assert.match(rendered, /env = "prod", host = "home-dev"/);
+  assert.match(rendered, /sys\.env\("FA_GRAFANA_LOKI_TOKEN"\)/);
+  assertRequiredLabels(rendered);
+});
+
+test('Home Dev PROD refuses to render a missing or untrusted PM2 path', () => {
+  for (const pm2LogDir of [undefined, 'relative/path', '/srv/../etc', '/srv/logs"']) {
+    assert.throws(
+      () =>
+        renderAlloyConfig({
+          environment: 'prod',
+          host: 'home-dev',
+          ...(pm2LogDir === undefined ? {} : { pm2LogDir }),
+        }),
+      /explicit absolute PM2 log directory/
+    );
+  }
+});
+
 test('keeps Grafana credentials as runtime env references', () => {
   const rendered = renderAlloyConfig({
     environment: 'dev',

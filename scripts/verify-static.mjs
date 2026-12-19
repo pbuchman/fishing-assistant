@@ -10,6 +10,10 @@ import {
   getGeneratedOutputs,
   loadServiceManifest,
 } from './generate-service-wiring.mjs';
+import {
+  invalidRetiredInstaller,
+  isRetiredHetznerInstaller,
+} from './observability/verify-retired-hetzner-installer.mjs';
 import { findForeignProductEnvReferences, findGenericProductEnvAliases } from './verify-env.mjs';
 
 const modulePath = fileURLToPath(import.meta.url);
@@ -2327,37 +2331,23 @@ function hasHardCodedObservabilitySecret(source) {
 
 /**
  * @param {string} source
+ * @param {boolean} [scoped]
  * @returns {boolean}
  */
-function hasAlloyInstallSteps(source) {
+function hasAlloyInstallSteps(source, scoped = false) {
+  const startsAlloy =
+    /systemctl\s+(?:enable\s+--now|enable\b[\s\S]*?(?:restart|start))\s+fa-alloy/.test(source);
+  const installsScopedReader =
+    scoped &&
+    source.includes('systemctl enable fa-alloy') &&
+    /install-dev-alloy-reader\.sh"\s+--install/.test(source) &&
+    /install-dev-journal-scope\.sh"\s+--install/.test(source);
   return (
     source.includes('/etc/fa/alloy') &&
     source.includes('render-alloy-config.mjs') &&
     source.includes('/etc/systemd/system/fa-alloy.service') &&
     source.includes('systemctl daemon-reload') &&
-    /systemctl\s+(?:enable\s+--now|enable\b[\s\S]*?(?:restart|start))\s+fa-alloy/.test(source)
-  );
-}
-
-/**
- * @param {string} source
- * @returns {boolean}
- */
-function hasAlloyDockerGroupAccess(source) {
-  return source.includes('docker') && /\busermod\s+-aG\b[\s\S]*\balloy\b/.test(source);
-}
-
-/**
- * @param {string} source
- * @returns {boolean}
- */
-function hasAlertRouterInstallSteps(source) {
-  return (
-    source.includes('--with-alert-router') &&
-    source.includes('/etc/systemd/system/fa-alert-router.service') &&
-    /systemctl\s+(?:enable\s+--now|enable\b[\s\S]*?(?:restart|start))\s+fa-alert-router/.test(
-      source
-    )
+    (startsAlloy || installsScopedReader)
   );
 }
 
@@ -2511,15 +2501,18 @@ function validateObservabilityDeploymentArtifacts(root) {
 
   const sharedInstall = readOptionalFile(root, 'scripts/observability/install-alloy.sh');
   if (sharedInstall !== undefined) {
-    if (!hasAlloyInstallSteps(sharedInstall)) {
+    if (!hasAlloyInstallSteps(sharedInstall, true)) {
       errors.push(
         'scripts/observability/install-alloy.sh must create /etc/fa/alloy, render config, install the fa-alloy unit, reload systemd, and enable/restart fa-alloy'
       );
     }
 
-    if (!hasAlloyDockerGroupAccess(sharedInstall)) {
+    if (
+      /\busermod\s+-aG\b/.test(sharedInstall) ||
+      sharedInstall.includes('scripts/hetzner/fa-alert-router.service')
+    ) {
       errors.push(
-        'scripts/observability/install-alloy.sh must add the alloy user to the docker group before restarting fa-alloy'
+        'scripts/observability/install-alloy.sh must not grant broad group access or select the retired Hetzner unit'
       );
     }
 
@@ -2602,29 +2595,7 @@ function validateObservabilityDeploymentArtifacts(root) {
 
   const prodInstall = readOptionalFile(root, 'scripts/hetzner/install-observability.sh');
   if (prodInstall !== undefined) {
-    if (!hasAlloyInstallSteps(prodInstall)) {
-      errors.push(
-        'scripts/hetzner/install-observability.sh must create /etc/fa/alloy, render config, install the fa-alloy unit, reload systemd, and enable/restart fa-alloy'
-      );
-    }
-
-    if (!hasAlloyDockerGroupAccess(prodInstall)) {
-      errors.push(
-        'scripts/hetzner/install-observability.sh must add the alloy user to the docker group before restarting fa-alloy'
-      );
-    }
-
-    if (!hasAlertRouterInstallSteps(prodInstall)) {
-      errors.push(
-        'scripts/hetzner/install-observability.sh must install and enable fa-alert-router when --with-alert-router is passed'
-      );
-    }
-
-    if (!hasAlertRouterEntrypointGuard(prodInstall)) {
-      errors.push(
-        'scripts/hetzner/install-observability.sh must fail --with-alert-router when scripts/observability/alert-router.mjs is missing'
-      );
-    }
+    if (!isRetiredHetznerInstaller(prodInstall)) errors.push(invalidRetiredInstaller);
 
     if (hasHardCodedObservabilitySecret(prodInstall)) {
       errors.push(

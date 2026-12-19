@@ -1,0 +1,11 @@
+[Unit]
+Description=Emit a Fishing Assistant Alloy heartbeat every minute
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=1min
+AccuracySec=5s
+Unit=fa-alloy-heartbeat.service
+
+[Install]
+WantedBy=timers.target

@@ -205,10 +205,18 @@ const validDashboard = JSON.stringify(
         ],
       },
       {
-        title: 'FA User Service Health 5xx',
+        title: 'FA Home Dev PROD API 5xx (last 5m)',
         targets: [
           {
-            expr: 'count_over_time({app="fishing-assistant", env=~"$env", source="nginx"} |= "/api/users/health" |~ "\\\\s5[0-9]{2}\\\\s"[$__rate_interval])',
+            expr: 'sum(count_over_time({app="fishing-assistant", env="prod", source="pm2"} | json code="res.statusCode" | code >= 500 and code < 600 | __error__="" [5m])) or vector(0)',
+          },
+        ],
+      },
+      {
+        title: 'FA Home Dev PROD Alloy Heartbeats (last 15m)',
+        targets: [
+          {
+            expr: 'sum(count_over_time({app="fishing-assistant", env="prod", service="alloy-heartbeat"} |= "fa_alloy_heartbeat_v1" [15m])) or vector(0)',
           },
         ],
       },

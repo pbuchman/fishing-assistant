@@ -29,7 +29,26 @@ test('the unit cannot interpolate a directive or a systemd specifier from a log 
 
 test('the DEV install does not grant the shared telemetry account Docker access', () => {
   const source = readFileSync(installer, 'utf8');
-  assert.match(source, /if \[\[ "\$\{environment\}" == "prod" \]\]; then\s+grant_alloy_log_access/);
+  assert.doesNotMatch(source, /\busermod\s+-aG\b|scripts\/hetzner\/fa-alert-router\.service/);
+});
+
+test('both old production installers refuse before touching units or packages', () => {
+  for (const host of ['home-dev', 'hetzner-prod']) {
+    const shared = spawnSync(
+      '/bin/bash',
+      [installer, '--environment', 'prod', '--host', host, '--with-alert-router'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(shared.status, 1);
+    assert.match(shared.stderr, /Legacy PROD installer retired/);
+  }
+  const retired = fileURLToPath(new URL('../hetzner/install-observability.sh', import.meta.url));
+  const hetzner = spawnSync('/bin/bash', [retired, '--with-alert-router'], {
+    env: { ...process.env, FA_ENVIRONMENT: 'prod' },
+    encoding: 'utf8',
+  });
+  assert.equal(hetzner.status, 1);
+  assert.match(hetzner.stderr, /Hetzner observability installer retired/);
 });
 
 test('the DEV installer rejects a checkout before doing privileged setup', () => {
