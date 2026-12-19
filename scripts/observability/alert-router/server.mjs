@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 
 import { isValidAlertSecret } from './auth.mjs';
-import { createDedupeStore } from './dedupe-store.mjs';
+import { AlertIncidentReconciliationRequired, createDedupeStore } from './dedupe-store.mjs';
 import { redactPayload } from './redaction.mjs';
 
 const maxBodyBytes = 1024 * 1024;
@@ -229,6 +229,20 @@ function alertsFromPayload(payload) {
 }
 
 /**
+ * An error after an outbound write begins cannot prove GitHub did not apply it.
+ * @template T
+ * @param {() => Promise<T>} perform
+ * @returns {Promise<T>}
+ */
+async function confirmGithubWrite(perform) {
+  try {
+    return await perform();
+  } catch {
+    throw new AlertIncidentReconciliationRequired();
+  }
+}
+
+/**
  * @param {{ secret: string; repository: string; grafanaInstanceUrl: string; releaseSha?: string; githubClient: { createIssue(input: { title: string; body: string; labels?: string[] }): Promise<{ number: number; html_url?: string }>; commentOnIssue(input: { issueNumber: number; body: string }): Promise<unknown> }; dedupeStore?: ReturnType<typeof createDedupeStore> }} options
  * @returns {import('node:http').Server}
  */
@@ -271,42 +285,61 @@ export function createAlertRouterServer(options) {
         let created = 0;
         let deduped = 0;
         let commented = 0;
+        let failed = false;
+        let reconciliationRequired = false;
 
         for (const [index, alert] of alerts.entries()) {
           const startsAt = typeof alert.startsAt === 'string' ? Date.parse(alert.startsAt) : NaN;
           const stable = Number.isFinite(startsAt) && startsAt > 0;
           const fingerprint = alertFingerprint(alert, index);
           const incident = stable ? JSON.stringify([fingerprint, startsAt]) : fingerprint;
-          if (alert.status === 'resolved') {
-            const existing = dedupeStore.get(incident);
-            if (existing !== undefined && !existing.resolved) {
-              await options.githubClient.commentOnIssue({
-                issueNumber: existing.issueNumber,
-                body: resolvedCommentBody(alert, context),
-              });
-              dedupeStore.rememberResolved(incident);
-              commented += 1;
-            } else {
-              deduped += 1;
+          try {
+            if (alert.status === 'resolved') {
+              const existing = dedupeStore.get(incident);
+              if (existing !== undefined && !existing.resolved) {
+                const body = resolvedCommentBody(alert, context);
+                const marker = dedupeStore.beginResolve(incident);
+                await confirmGithubWrite(() =>
+                  options.githubClient.commentOnIssue({
+                    issueNumber: existing.issueNumber,
+                    body: `${body}\n\n<!-- fa-alert-resolve:${marker} -->`,
+                  })
+                );
+                dedupeStore.rememberResolved(incident);
+                commented += 1;
+              } else {
+                deduped += 1;
+              }
+              continue;
             }
-            continue;
-          }
 
-          if (!dedupeStore.shouldCreateActive(incident, Date.now(), stable)) {
-            if (!stable) dedupeStore.rememberDuplicate(incident);
-            deduped += 1;
-            continue;
-          }
+            if (!dedupeStore.shouldCreateActive(incident, Date.now(), stable)) {
+              if (!stable) dedupeStore.rememberDuplicate(incident);
+              deduped += 1;
+              continue;
+            }
 
-          const issue = await options.githubClient.createIssue({
-            title: issueTitle(alert),
-            body: issueBody(alert, payload, context),
-            labels: ['observability', 'investigation', 'grafana-alert'],
-          });
-          dedupeStore.rememberActive(incident, issue);
-          created += 1;
+            const title = issueTitle(alert);
+            const body = issueBody(alert, payload, context);
+            const marker = dedupeStore.beginCreate(incident);
+            const issue = await confirmGithubWrite(() =>
+              options.githubClient.createIssue({
+                title,
+                body: `${body}\n\n<!-- fa-alert-create:${marker} -->`,
+                labels: ['observability', 'investigation', 'grafana-alert'],
+              })
+            );
+            dedupeStore.rememberActive(incident, issue);
+            created += 1;
+          } catch (error) {
+            // Keep processing unrelated members of the same Grafana batch.
+            failed = true;
+            reconciliationRequired ||= error instanceof AlertIncidentReconciliationRequired;
+          }
         }
 
+        if (reconciliationRequired) throw new AlertIncidentReconciliationRequired();
+        if (failed) throw new Error('alert delivery temporarily unavailable');
         return { ok: true, created, deduped, commented };
       });
       deliveryTail = delivery.then(
@@ -315,11 +348,16 @@ export function createAlertRouterServer(options) {
       );
       try {
         sendJson(response, 202, await delivery);
-      } catch {
+      } catch (error) {
         // Safe operational marker for an independent delivery alert: never
         // emit webhook bodies, GitHub responses, credentials or state paths.
         process.stderr.write('{"event":"fa_alert_delivery_failed"}\n');
-        sendJson(response, 503, { error: 'alert delivery temporarily unavailable' });
+        sendJson(response, 503, {
+          error:
+            error instanceof AlertIncidentReconciliationRequired
+              ? error.message
+              : 'alert delivery temporarily unavailable',
+        });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

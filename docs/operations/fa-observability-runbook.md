@@ -426,10 +426,20 @@ pair as one incident even if Grafana repeats the firing after the historical
 once. Test or legacy payloads without a valid start use the bounded legacy
 fingerprint window.
 
-Use the reviewed Home Dev systemd unit to persist confirmed issue IDs in the
-dedicated owner-only state directory. No webhook or GitHub credentials are
-stored there. Keep the state through service restart and rollback. Do not
-discard it to recover from an access or format error; inspect with the
-privileged operator and reconcile exact existing issues before replaying an
-ambiguous delivery. Conversion changes no existing GitHub issues and a restart
-is required for the currently running router to load the reviewed code/unit.
+Use the reviewed Home Dev systemd unit with its owner-only incident state.
+The router records an intent before writing to GitHub and commits the receipt
+afterward. No credentials or webhook bodies are stored. If the result is
+uncertain, the pending incident returns HTTP 503 even after restart and the
+router does not repeat the write. Other incidents in the batch still run.
+
+A privileged operator can reconcile a pending record. Stop the router before
+editing state and preserve an owner-only backup. For `pending: "create"`, verify
+the exact `<!-- fa-alert-create:<marker> -->` in the matching repository issue,
+then add its positive `issueNumber` to the record. For `pending: "resolve"`,
+verify the exact `<!-- fa-alert-resolve:<marker> -->` in a comment on the recorded
+issue, then set `resolved: true`. Only after verification remove the record's
+`pending` and `marker` fields, keep the same key and `lastActiveAt`, and restart
+with the state owner and mode 0600 preserved. If the exact effect cannot be
+established, leave it pending and investigate; do not clear state or replay
+an ambiguous write. Any rollback must preserve this journal and must not run a
+router that ignores pending records while they remain unresolved.

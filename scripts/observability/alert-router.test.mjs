@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -254,6 +265,7 @@ test('repeated active alerts extend the dedupe window for a long incident', asyn
   const firstIssue = { number: 1, html_url: 'https://github.example.invalid/issues/1' };
 
   assert.equal(store.shouldCreateActive('fingerprint', 0), true);
+  store.beginCreate('fingerprint', 0);
   store.rememberActive('fingerprint', firstIssue, 0);
   assert.equal(store.shouldCreateActive('fingerprint', 900), false);
   store.rememberDuplicate('fingerprint', 900);
@@ -363,12 +375,17 @@ test('does not silently replace untrusted or corrupt alert incident state', () =
     chmodSync(stateFile, 0o600);
     writeFileSync(stateFile, '[["synthetic",{"issueNumber":0,"lastActiveAt":1}]]');
     assert.throws(() => createDedupeStore({ stateFile }), /cannot be loaded safely/);
+    writeFileSync(
+      stateFile,
+      '[["synthetic",{"lastActiveAt":1,"pending":"create","marker":"invalid"}]]'
+    );
+    assert.throws(() => createDedupeStore({ stateFile }), /cannot be loaded safely/);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
 });
 
-test('a confirmed issue with unavailable durable state yields failures until it is safely recorded', async () => {
+test('no GitHub request is sent until the create intent can be saved', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'fa-alert-incidents-write-'));
   const parent = join(temp, 'not-yet-available');
   const stateFile = join(parent, 'incidents.json');
@@ -377,11 +394,11 @@ test('a confirmed issue with unavailable durable state yields failures until it 
     const payload = createGrafanaPayload({ startsAt: '2026-12-19T13:00:00Z' });
     assert.equal((await postGrafana(router.url, payload)).status, 503);
     assert.equal((await postGrafana(router.url, payload)).status, 503);
-    assert.equal(router.githubClient.requests.length, 1);
+    assert.equal(router.githubClient.requests.length, 0);
     mkdirSync(parent, { mode: 0o700 });
     const retry = await postGrafana(router.url, payload);
     assert.equal(retry.status, 202);
-    assert.equal((await retry.json()).deduped, 1);
+    assert.equal((await retry.json()).created, 1);
     assert.equal(router.githubClient.requests.length, 1);
     assert.equal(statSync(stateFile).mode & 0o777, 0o600);
   } finally {
@@ -389,6 +406,176 @@ test('a confirmed issue with unavailable durable state yields failures until it 
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test('a failed atomic rename does not block retry or touch a foreign temporary file', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'fa-alert-incidents-rename-'));
+  const stateFile = join(temp, 'incidents.json');
+  const foreign = join(temp, 'unrelated.tmp');
+  const router = await startRouter({ dedupeStore: createDedupeStore({ stateFile }) });
+  try {
+    // Both paths are local fixtures. The directory fails rename after the router writes its temp.
+    mkdirSync(stateFile);
+    writeFileSync(foreign, 'foreign state');
+    const payload = createGrafanaPayload();
+    assert.equal((await postGrafana(router.url, payload)).status, 503);
+    assert.deepEqual(readdirSync(temp).sort(), ['incidents.json', 'unrelated.tmp']);
+    assert.equal(router.githubClient.requests.length, 0);
+    rmSync(stateFile, { recursive: true });
+    const retry = await postGrafana(router.url, payload);
+    assert.equal(retry.status, 202);
+    assert.equal((await retry.json()).created, 1);
+    assert.equal(readFileSync(foreign, 'utf8'), 'foreign state');
+    assert.deepEqual(readdirSync(temp).sort(), ['incidents.json', 'unrelated.tmp']);
+  } finally {
+    await router.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('a confirmed GitHub response can be saved on retry without repeating the effect', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'fa-alert-incidents-confirmed-'));
+  const parent = join(temp, 'live');
+  const paused = join(temp, 'paused');
+  const stateFile = join(parent, 'incidents.json');
+  mkdirSync(parent);
+  const githubClient = createFakeGithubClient();
+  const create = githubClient.createIssue;
+  githubClient.createIssue = async (input) => {
+    const result = await create(input);
+    // Hide the fixture containing the durable intent; the fake API confirms
+    // success while the subsequent receipt write cannot reach that directory.
+    renameSync(parent, paused);
+    mkdirSync(parent);
+    mkdirSync(stateFile);
+    return result;
+  };
+  const router = await startRouter({ githubClient, dedupeStore: createDedupeStore({ stateFile }) });
+  try {
+    const delivery = createGrafanaPayload();
+    assert.equal((await postGrafana(router.url, delivery)).status, 503);
+    assert.equal((await postGrafana(router.url, delivery)).status, 503);
+    assert.equal(githubClient.requests.length, 1);
+    const [[, intent]] = JSON.parse(readFileSync(join(paused, 'incidents.json'), 'utf8'));
+    assert.equal(intent.pending, 'create');
+    assert.deepEqual(readdirSync(parent), ['incidents.json']);
+    rmSync(parent, { recursive: true });
+    renameSync(paused, parent);
+    const retry = await postGrafana(router.url, delivery);
+    assert.equal(retry.status, 202);
+    assert.equal((await retry.json()).deduped, 1);
+    const [[, receipt]] = JSON.parse(readFileSync(stateFile, 'utf8'));
+    assert.equal(receipt.issueNumber, 101);
+    assert.equal(receipt.pending, undefined);
+    assert.equal(githubClient.requests.length, 1);
+  } finally {
+    await router.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+for (const operation of /** @type {const} */ (['create', 'resolve'])) {
+  test(`an ambiguous GitHub ${operation} is not replayed after restart`, async () => {
+    const temp = mkdtempSync(join(tmpdir(), 'fa-alert-incidents-ambiguous-'));
+    const stateFile = join(temp, 'incidents.json');
+    const githubClient = createFakeGithubClient();
+    const lostResponse = new Error('test: external effect committed, then connection closed');
+    const start = () =>
+      startRouter({
+        githubClient,
+        dedupeStore: createDedupeStore({ stateFile, dedupeWindowMs: 1 }),
+      });
+    const create = githubClient.createIssue;
+    const comment = githubClient.commentOnIssue;
+    const firing = createGrafanaPayload({ startsAt: '2026-12-19T13:00:00Z' });
+    const resolved = createGrafanaPayload({ startsAt: '2026-12-19T13:00:00Z', status: 'resolved' });
+    const delivery = operation === 'create' ? firing : resolved;
+    /** @type {{ body: string; state: string; mode: number }[]} */
+    const effectObservations = [];
+    /** @param {{ body: string }} input */
+    const captureBeforeEffect = (input) => {
+      effectObservations.push({
+        body: input.body,
+        state: existsSync(stateFile) ? readFileSync(stateFile, 'utf8') : '',
+        mode: existsSync(stateFile) ? statSync(stateFile).mode & 0o777 : 0,
+      });
+    };
+    let router = await start();
+    try {
+      if (operation === 'create') {
+        githubClient.createIssue = async (input) => {
+          if (input.title.includes('FA Backend Error Logs')) {
+            captureBeforeEffect(input);
+            await create(input);
+            throw lostResponse;
+          }
+          return create(input);
+        };
+      } else {
+        assert.equal((await postGrafana(router.url, firing)).status, 202);
+        githubClient.commentOnIssue = async (input) => {
+          captureBeforeEffect(input);
+          await comment(input);
+          throw lostResponse;
+        };
+      }
+
+      const first = await postGrafana(router.url, delivery);
+      assert.equal(first.status, 503);
+      const expectedEffects = operation === 'create' ? ['issue'] : ['issue', 'comment'];
+      assert.deepEqual(
+        githubClient.requests.map(({ type }) => type),
+        expectedEffects
+      );
+      await router.close();
+      router = await start();
+      await delay(15);
+      const repeat = await postGrafana(router.url, delivery);
+      assert.equal(repeat.status, 503);
+      assert.deepEqual(
+        githubClient.requests.map(({ type }) => type),
+        expectedEffects
+      );
+      assert.equal(effectObservations.length, 1);
+      const observation = effectObservations.at(0);
+      assert.ok(observation);
+      const [[, intent]] = JSON.parse(observation.state);
+      assert.equal(intent.pending, operation);
+      assert.ok(
+        observation.body.includes(`<!-- fa-alert-${operation}:${String(intent.marker)} -->`)
+      );
+      assert.equal(observation.mode, 0o600);
+      assert.deepEqual(await first.json(), { error: 'alert delivery requires reconciliation' });
+      assert.deepEqual(await repeat.json(), { error: 'alert delivery requires reconciliation' });
+      assert.equal((await postGrafana(router.url, firing)).status, 503);
+      assert.deepEqual(
+        githubClient.requests.map(({ type }) => type),
+        expectedEffects
+      );
+      assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8'))[0][1], intent);
+
+      const other = createGrafanaPayload({
+        fingerprint: 'unrelated-incident',
+        startsAt: '2026-12-19T13:00:00Z',
+        labels: { alertname: 'Unrelated incident' },
+      });
+      const mixed = { ...delivery, alerts: [...delivery.alerts, ...other.alerts] };
+      assert.equal((await postGrafana(router.url, mixed)).status, 503);
+      assert.deepEqual(
+        githubClient.requests.map(({ type }) => type),
+        [...expectedEffects, 'issue']
+      );
+      assert.equal((await postGrafana(router.url, mixed)).status, 503);
+      assert.deepEqual(
+        githubClient.requests.map(({ type }) => type),
+        [...expectedEffects, 'issue']
+      );
+      assert.equal((await postGrafana(router.url, other)).status, 202);
+    } finally {
+      await router.close();
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+}
 
 test('payload redaction removes tokens and auth headers', () => {
   const redacted = redactPayload({

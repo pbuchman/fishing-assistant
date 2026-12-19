@@ -1,8 +1,31 @@
-import { lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  fsyncSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 
 /**
- * @typedef {{ issueNumber: number; issueUrl?: string; lastActiveAt: number; resolved?: boolean }} AlertRecord
+ * @typedef {{ issueNumber: number; issueUrl?: string; lastActiveAt: number; resolved?: boolean }} ConfirmedRecord
+ * @typedef {ConfirmedRecord & { pending?: never; marker?: never }} CompletedRecord
+ * @typedef {{ lastActiveAt: number; pending: 'create'; marker: string; issueNumber?: never; issueUrl?: never; resolved?: never } | (ConfirmedRecord & { pending: 'resolve'; marker: string })} PendingRecord
+ * @typedef {CompletedRecord | PendingRecord} AlertRecord
  */
+
+export class AlertIncidentReconciliationRequired extends Error {
+  constructor() {
+    super('alert delivery requires reconciliation');
+  }
+}
+
+const markerFormat = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 
 /**
  * @param {string | undefined} path
@@ -24,21 +47,50 @@ function readRecords(path) {
         throw new Error('Invalid alert incident entry');
       }
       const [key, record] = entry;
-      if (
-        records.has(key) ||
-        !record ||
-        !Number.isSafeInteger(record.issueNumber) ||
-        record.issueNumber < 1 ||
-        !Number.isFinite(record.lastActiveAt) ||
-        (record.issueUrl !== undefined && typeof record.issueUrl !== 'string') ||
-        (record.resolved !== undefined && typeof record.resolved !== 'boolean')
-      ) {
+      if (records.has(key) || !record || !Number.isFinite(record.lastActiveAt)) {
         throw new Error('Invalid alert incident record');
       }
+      if (
+        record.pending !== undefined &&
+        ((record.pending !== 'create' && record.pending !== 'resolve') ||
+          typeof record.marker !== 'string' ||
+          !markerFormat.test(record.marker))
+      ) {
+        throw new Error('Invalid pending alert incident record');
+      }
+      if (record.pending === 'create') {
+        if (
+          record.issueNumber !== undefined ||
+          record.issueUrl !== undefined ||
+          record.resolved !== undefined
+        ) {
+          throw new Error('Invalid pending issue creation');
+        }
+        records.set(key, {
+          lastActiveAt: record.lastActiveAt,
+          pending: 'create',
+          marker: record.marker,
+        });
+        continue;
+      }
+      if (
+        !Number.isSafeInteger(record.issueNumber) ||
+        record.issueNumber < 1 ||
+        (record.issueUrl !== undefined && typeof record.issueUrl !== 'string') ||
+        (record.resolved !== undefined && typeof record.resolved !== 'boolean') ||
+        (record.pending === 'resolve' && record.resolved === true) ||
+        (record.pending === undefined && record.marker !== undefined)
+      ) {
+        throw new Error('Invalid confirmed alert incident record');
+      }
+      /** @type {ConfirmedRecord} */
       const safe = { issueNumber: record.issueNumber, lastActiveAt: record.lastActiveAt };
-      if (record.issueUrl !== undefined) Object.assign(safe, { issueUrl: record.issueUrl });
-      if (record.resolved !== undefined) Object.assign(safe, { resolved: record.resolved });
-      records.set(key, safe);
+      if (record.issueUrl !== undefined) safe.issueUrl = record.issueUrl;
+      if (record.resolved !== undefined) safe.resolved = record.resolved;
+      records.set(
+        key,
+        record.pending === 'resolve' ? { ...safe, pending: 'resolve', marker: record.marker } : safe
+      );
     }
     return records;
   } catch (error) {
@@ -59,13 +111,39 @@ export function createDedupeStore(options = {}) {
   function flush() {
     const path = options.stateFile;
     if (path === undefined || !dirty) return;
+    let tempDirectory;
+    let tempFile;
+    let ownsTempFile = false;
     try {
-      const tmp = `${path}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify([...records]), { mode: 0o600, flag: 'wx', flush: true });
-      renameSync(tmp, path);
+      // The rename is atomic within this filesystem. Never reuse a previous
+      // invocation's name or unlink anything outside our own private directory.
+      tempDirectory = mkdtempSync(`${path}.tmp-`);
+      tempFile = `${tempDirectory}/state`;
+      const handle = openSync(tempFile, 'wx', 0o600);
+      ownsTempFile = true;
+      try {
+        writeFileSync(handle, JSON.stringify([...records]));
+        fsyncSync(handle);
+      } finally {
+        closeSync(handle);
+      }
+      renameSync(tempFile, path);
       dirty = false;
     } catch {
       throw new Error('Alert incident state cannot be saved safely');
+    } finally {
+      if (tempDirectory !== undefined) {
+        try {
+          if (dirty && ownsTempFile && tempFile !== undefined) unlinkSync(tempFile);
+        } catch {
+          // A failed cleanup cannot prevent a later write with a fresh name.
+        }
+        try {
+          rmdirSync(tempDirectory);
+        } catch {
+          // Leave unexpected contents alone. Do not mask the commit outcome.
+        }
+      }
     }
   }
 
@@ -74,11 +152,58 @@ export function createDedupeStore(options = {}) {
     flush();
   }
 
+  /**
+   * @param {string} fingerprint
+   * @returns {CompletedRecord | undefined}
+   */
+  function get(fingerprint) {
+    flush();
+    const record = records.get(fingerprint);
+    if (record?.pending !== undefined) throw new AlertIncidentReconciliationRequired();
+    return record;
+  }
+
+  /**
+   * @param {string} fingerprint
+   * @param {PendingRecord} intent
+   * @param {CompletedRecord | undefined} previous
+   */
+  function persistIntent(fingerprint, intent, previous) {
+    records.set(fingerprint, intent);
+    try {
+      save();
+    } catch (error) {
+      // The write failed before the atomic rename; no external request began.
+      if (previous === undefined) records.delete(fingerprint);
+      else records.set(fingerprint, previous);
+      dirty = false;
+      throw error;
+    }
+    return intent.marker;
+  }
+
   return {
+    get,
+    /** @param {string} fingerprint @param {number} [now] */
+    beginCreate(fingerprint, now = Date.now()) {
+      const existing = get(fingerprint);
+      return persistIntent(
+        fingerprint,
+        { pending: 'create', marker: randomUUID(), lastActiveAt: now },
+        existing
+      );
+    },
     /** @param {string} fingerprint */
-    get(fingerprint) {
-      flush();
-      return records.get(fingerprint);
+    beginResolve(fingerprint) {
+      const existing = get(fingerprint);
+      if (existing === undefined || existing.resolved) {
+        throw new Error('No active incident to resolve');
+      }
+      return persistIntent(
+        fingerprint,
+        { ...existing, pending: 'resolve', marker: randomUUID() },
+        existing
+      );
     },
     /**
      * @param {string} fingerprint
@@ -86,7 +211,14 @@ export function createDedupeStore(options = {}) {
      * @param {number} [now]
      */
     rememberActive(fingerprint, issue, now = Date.now()) {
-      /** @type {AlertRecord} */
+      if (
+        records.get(fingerprint)?.pending !== 'create' ||
+        !Number.isSafeInteger(issue.number) ||
+        issue.number < 1
+      ) {
+        throw new AlertIncidentReconciliationRequired();
+      }
+      /** @type {CompletedRecord} */
       const record = {
         issueNumber: issue.number,
         lastActiveAt: now,
@@ -98,7 +230,7 @@ export function createDedupeStore(options = {}) {
     },
     /** @param {string} fingerprint @param {number} [now] */
     rememberDuplicate(fingerprint, now = Date.now()) {
-      const existing = records.get(fingerprint);
+      const existing = get(fingerprint);
       if (existing !== undefined) {
         existing.lastActiveAt = now;
         save();
@@ -107,15 +239,18 @@ export function createDedupeStore(options = {}) {
     /** @param {string} fingerprint */
     rememberResolved(fingerprint) {
       const existing = records.get(fingerprint);
-      if (existing !== undefined) {
-        existing.resolved = true;
-        save();
-      }
+      if (existing?.pending !== 'resolve') throw new AlertIncidentReconciliationRequired();
+      records.set(fingerprint, {
+        issueNumber: existing.issueNumber,
+        lastActiveAt: existing.lastActiveAt,
+        ...(existing.issueUrl === undefined ? {} : { issueUrl: existing.issueUrl }),
+        resolved: true,
+      });
+      save();
     },
     /** @param {string} fingerprint @param {number} [now] @param {boolean} [stable] */
     shouldCreateActive(fingerprint, now = Date.now(), stable = false) {
-      flush();
-      const existing = records.get(fingerprint);
+      const existing = get(fingerprint);
       return existing === undefined || (!stable && now - existing.lastActiveAt > dedupeWindowMs);
     },
   };
