@@ -103,6 +103,10 @@ export default defineConfig({
     allowedHosts: ['dev.fishing-assistant.online'],
     proxy: createApiProxy(manifest.services),
   },
+  preview: {
+    // Caddy forwards both owned hostnames to the single Home Dev preview.
+    allowedHosts: ['fishing-assistant.online', 'dev.fishing-assistant.online'],
+  },
   resolve: {
     alias: {
       '@': resolve(configDir, 'src'),
