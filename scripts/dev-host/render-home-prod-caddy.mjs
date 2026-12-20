@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-/** Both public names route to the one Home Dev production instance. */
+/** Only the apex routes to Home Dev production. */
 export function renderHomeProdCaddy() {
   const routes = readFileSync(
     new URL('./caddy/fishing-assistant.Caddyfile', import.meta.url),
@@ -15,7 +15,7 @@ export function renderHomeProdCaddy() {
     .split('\n')
     .map((line) => (line ? `    ${line}` : ''))
     .join('\n');
-  return `http://fishing-assistant.online, http://dev.fishing-assistant.online {\n${indented}\n}\n`;
+  return `http://fishing-assistant.online {\n${indented}\n}\n`;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

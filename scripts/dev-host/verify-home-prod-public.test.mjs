@@ -11,7 +11,8 @@ function responseFor(path) {
     return Response.json({ repository: 'pbuchman/fishing-assistant', sha });
   }
   if (path.endsWith('/health')) return Response.json({ data: { status: 'ok' } });
-  if (path === '/alerts/grafana' || path === '/api/users/me') {
+  if (path === '/alerts/grafana') return new Response(null, { status: 404 });
+  if (path === '/api/users/me') {
     return Response.json({}, { status: 401 });
   }
   return new Response('ok');

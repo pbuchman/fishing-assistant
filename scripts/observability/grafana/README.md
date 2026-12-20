@@ -1,5 +1,7 @@
 # FA Grafana Alert Templates
 
+> Historical reference only. Home Dev runs logs only. Do not provision alerts, probes or the router.
+
 These files are source templates for the Fishing Assistant Grafana alerting setup.
 
 Production Home Dev uses

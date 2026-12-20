@@ -150,15 +150,10 @@ export function renderAlloyConfig(options) {
   ) {
     fail('The Home Dev production profile requires an explicit absolute PM2 log directory');
   }
-  const base = readFileSync(
-    templatePathForEnvironment(isHomeProd ? 'dev' : normalized.environment),
+  const template = readFileSync(
+    templatePathForEnvironment(isHomeProd ? 'home-prod' : normalized.environment),
     'utf8'
   );
-  // Home Dev has always used the same PM2 and namespaced journal sources.
-  // Select those sources by topology, not the public environment label.
-  const template = isHomeProd
-    ? `${base}\n${readFileSync(resolve(templateDir, 'fa-home-prod-heartbeat.alloy.tmpl'), 'utf8')}`
-    : base;
 
   return template
     .replaceAll('{{ENVIRONMENT}}', normalized.environment)

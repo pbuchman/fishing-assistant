@@ -9,7 +9,7 @@ alert-router operations.
 
 - PROD: `home-dev` (Tailscale), PM2, Caddy and the Home Dev tunnel, domain
   `https://fishing-assistant.online`, checkout `$HOME/deploy/fishing-assistant`.
-  The former hosted DEV name can serve as an alias for this same instance.
+  The former hosted DEV name is retired.
 - GCP: retained data plane. Keep the existing project, database and access.
 
 ## Secrets
