@@ -96,8 +96,7 @@ accessible Knowledge Base is missing information.
 
 - `local`: watched PM2 + Vite in a working checkout. This is not a deployed environment.
 - `prod`: one deployment on the Home Dev host, behind Caddy and the existing tunnel.
-  Use `https://fishing-assistant.online`; the former dev hostname is a compatibility
-  alias for the same runtime, not a second instance.
+  Use only `https://fishing-assistant.online`. The old dev alias is retired.
 
 The runtime and its existing users/data stay on the configured GCP and Auth0 services.
 Historical Hetzner, Docker and nginx files are retained for review, not deployment.

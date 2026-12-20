@@ -49,7 +49,7 @@ test('renders PROD Docker and nginx sources with required labels', () => {
   assertRequiredLabels(rendered);
 });
 
-test('renders Home Dev PROD sources with independent heartbeat and no retired sources', () => {
+test('renders Home Dev PROD sources without alerts or heartbeat', () => {
   const rendered = renderAlloyConfig({
     environment: 'prod',
     host: 'home-dev',
@@ -57,8 +57,7 @@ test('renders Home Dev PROD sources with independent heartbeat and no retired so
   });
   assert.match(rendered, /\/home\/example\/\.pm2-fa\/logs\/fa-user-service-\*\.log/);
   assert.match(rendered, /_SYSTEMD_UNIT=fa-webhook-handler\.service/);
-  assert.match(rendered, /_SYSTEMD_UNIT=fa-alert-router\.service/);
-  assert.match(rendered, /_SYSTEMD_UNIT=fa-alloy-heartbeat\.service/);
+  assert.doesNotMatch(rendered, /alert.router|heartbeat/);
   assert.equal((rendered.match(/loki\.write "grafana_cloud"/g) ?? []).length, 1);
   assert.doesNotMatch(rendered, /docker|nginx|env = "dev"|\{\{[A-Z_]+\}\}/);
   assert.match(rendered, /env = "prod", host = "home-dev"/);

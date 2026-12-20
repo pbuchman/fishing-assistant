@@ -44,7 +44,7 @@ export async function verifyHomeProdPublic(sha, fetchImpl = fetch) {
   }
   await (await check('/api/users/me', 401)).body?.cancel();
   await (
-    await check('/alerts/grafana', 401, {
+    await check('/alerts/grafana', 404, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',

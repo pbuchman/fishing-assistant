@@ -1,5 +1,7 @@
 # FA Observability Runbook
 
+> Historical reference only. Home Dev runs logs only. Do not provision alerts, probes or the router.
+
 For the only production deployment, follow the
 [Home Dev PROD monitoring rollout](fa-home-prod-monitoring.md).
 The older DEV bootstrap and Hetzner sections below are historical recovery
